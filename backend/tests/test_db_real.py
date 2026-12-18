@@ -22,6 +22,16 @@ import config
 # %%
 # Fixtures #
 
+# Body weight and the food diary (deploy/04_food_diary.sql).
+FOOD_TABLES = (
+    "body_weights",
+    "foods",
+    "food_units",
+    "food_components",
+    "food_entries",
+    "food_entry_mods",
+)
+
 
 @pytest.fixture(scope="module")
 def cur():
@@ -50,7 +60,15 @@ def test_schema_exists(cur):
 
 
 @pytest.mark.parametrize(
-    "table", ["habits", "habit_completions", "exercises", "workout_sets", "users"]
+    "table",
+    [
+        "habits",
+        "habit_completions",
+        "exercises",
+        "workout_sets",
+        "users",
+        *FOOD_TABLES,
+    ],
 )
 def test_table_exists(cur, table):
     cur.execute(
@@ -139,7 +157,13 @@ def test_app_role_can_reach_the_data_tables(cur):
         "WHERE table_schema = 'load_log' AND grantee = 'load_log_user'"
     )
     grants = {(t, p) for t, p in cur.fetchall()}
-    for table in ("habits", "habit_completions", "exercises", "workout_sets"):
+    for table in (
+        "habits",
+        "habit_completions",
+        "exercises",
+        "workout_sets",
+        *FOOD_TABLES,
+    ):
         for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
             assert (table, priv) in grants, f"load_log_user lacks {priv} on {table}"
 

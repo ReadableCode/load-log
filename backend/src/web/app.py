@@ -2,6 +2,7 @@
 # Imports #
 
 import hashlib
+import html
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ if SRC_DIR not in sys.path:
 # client.)
 import api_client  # noqa: E402
 import bootstrap  # noqa: E402
+import food  # noqa: E402
 
 # %%
 # Setup #
@@ -221,6 +223,24 @@ def _inject_css() -> None:
             margin-left: 0.15rem;
         }}
         .ll-tile .ll-sub {{ font-size: 0.72rem; color: {INK_MUTED}; margin-top: 0.2rem; }}
+
+        .ll-food {{
+            display: flex;
+            justify-content: space-between;
+            gap: 0.8rem;
+            padding: 0.5rem 0;
+            border-bottom: 1px solid {BORDER};
+        }}
+        .ll-food .ll-food-name {{ color: {INK}; font-size: 0.9rem; }}
+        .ll-food .ll-food-sub {{ color: {INK_MUTED}; font-size: 0.75rem; margin-top: 0.1rem; }}
+        .ll-food .ll-food-cal {{
+            color: {INK};
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            text-align: right;
+        }}
+        .ll-food .ll-food-cal span {{ display: block; color: {INK_MUTED}; font-weight: 500; font-size: 0.75rem; }}
 
         .ll-term {{
             border: 1px solid {BORDER};
@@ -1251,11 +1271,183 @@ def _history_set_editor(df: pd.DataFrame, ex_id: int) -> None:
 
 
 # %%
+# Food Page #
+
+
+def _amount(value) -> str:
+    """A nutrient for display: a whole number, or a dash when unknown."""
+    return "—" if value is None else f"{float(value):,.0f}"
+
+
+def _food_row(entry: dict) -> str:
+    """One diary entry as a two-line row: name over amount, place and
+    modifications, with calories and protein on the right."""
+    details = [food.describe_amount(entry)]
+    brand = (entry.get("foods") or {}).get("brand")
+    if entry.get("place") or brand:
+        details.append(entry.get("place") or brand)
+    for mod in entry.get("food_entry_mods") or []:
+        word = {"remove": "no", "add": "add", "swap": "swap"}[mod["action"]]
+        details.append(f"{word} {mod['name']}")
+    if entry.get("note"):
+        details.append(entry["note"])
+    return (
+        '<div class="ll-food"><div>'
+        f'<div class="ll-food-name">{html.escape(entry["name"])}</div>'
+        f'<div class="ll-food-sub">{html.escape(" · ".join(details))}</div></div>'
+        f'<div class="ll-food-cal">{_amount(entry["calories"])}'
+        f'<span>{_amount(entry["protein_g"])} g protein</span></div></div>'
+    )
+
+
+def build_weight_chart(weights: pd.DataFrame) -> alt.LayerChart:
+    """Body weight per weigh-in, with a 7-weigh-in rolling average over it."""
+    x = alt.X(
+        "measured_on:T",
+        title=None,
+        axis=alt.Axis(format="%b %Y", grid=False, labelAngle=0),
+    )
+    scale = alt.Scale(zero=False, nice=True)
+    base = alt.Chart(weights).encode(x=x)
+    points = base.mark_circle(color=INK_MUTED, size=18, opacity=0.6).encode(
+        y=alt.Y("weight_lbs:Q", title="Weight (lbs)", scale=scale),
+        tooltip=[
+            alt.Tooltip("measured_on:T", title="Date", format="%a %b %-d, %Y"),
+            alt.Tooltip("weight_lbs:Q", title="Weight (lbs)", format=".1f"),
+            alt.Tooltip("average:Q", title="7 weigh-in average", format=".1f"),
+        ],
+    )
+    line = base.mark_line(color=ACCENT, strokeWidth=2).encode(
+        y=alt.Y("average:Q", scale=scale)
+    )
+    return (points + line).properties(height=280)
+
+
+def _recent_meals(token: str, picked: date) -> dict[str, list[dict]]:
+    """Meals of the 60 days before `picked`, newest first, keyed by a label
+    naming the day, the meal, where it was eaten and its calories."""
+    entries = api_client.get_entries(
+        token, picked - timedelta(days=60), picked - timedelta(days=1)
+    )
+    meals: dict[tuple, list[dict]] = {}
+    for entry in entries:
+        key = (entry["eaten_on"], food.MEALS.index(entry["meal"]), entry["meal"])
+        meals.setdefault(key, []).append(entry)
+    labelled = {}
+    for (day, _, meal), rows in sorted(meals.items(), reverse=True):
+        places = sorted({r["place"] for r in rows if r.get("place")})
+        names = ", ".join(r["name"] for r in rows)
+        label = (
+            f"{date.fromisoformat(day):%a %b %-d} · {meal}"
+            f"{' · ' + ', '.join(places) if places else ''}"
+            f" · {_amount(food.totals(rows)['calories'])} cal · {names}"
+        )
+        labelled[label[:110]] = rows
+    return labelled
+
+
+def page_food():
+    page_header(
+        "food",
+        "what you ate, what it adds up to, and your weight over time",
+    )
+    token = _token()
+    today = browser_today()
+
+    date_col, _ = st.columns([1, 2])
+    picked = date_col.date_input("Day", value=today, max_value=today, key="food_date")
+    entries = api_client.get_entries(token, picked)
+    day = food.totals(entries)
+    stat_tiles(
+        [
+            ("calories", _amount(day["calories"]), f"{picked:%a %b %-d}"),
+            ("protein", f"{_amount(day['protein_g'])} <span>g</span>", "eaten"),
+            ("carbs", f"{_amount(day['carbs_g'])} <span>g</span>", "eaten"),
+            ("fat", f"{_amount(day['fat_g'])} <span>g</span>", "eaten"),
+        ]
+    )
+
+    if not entries:
+        st.caption("Nothing logged for this day.")
+    for meal, rows in food.by_meal(entries).items():
+        section_header(f"{meal} · {_amount(food.totals(rows)['calories'])} cal")
+        st.markdown("".join(_food_row(e) for e in rows), unsafe_allow_html=True)
+
+    if entries:
+        with st.expander("remove an entry"):
+            labels = {
+                f"{e['meal']} · {e['name']} · {food.describe_amount(e)}": e
+                for e in entries
+            }
+            choice = st.selectbox("Entry", list(labels), key="food_remove_pick")
+            if st.button("Remove from this day", key="food_remove_btn"):
+                api_client.set_entry_deleted(token, labels[choice]["id"])
+                flash(f"Removed {labels[choice]['name']}")
+                st.rerun()
+
+    section_header("repeat a meal")
+    recent = _recent_meals(token, picked)
+    if not recent:
+        st.caption("No meals in the 60 days before this one.")
+    else:
+        choice = st.selectbox("Past meal", list(recent), key="food_repeat_pick")
+        keep = st.multiselect(
+            "Items",
+            [e["name"] for e in recent[choice]],
+            default=[e["name"] for e in recent[choice]],
+            key=f"food_repeat_items_{choice}",
+        )
+        meal_col, button_col = st.columns([1, 1])
+        target = meal_col.selectbox(
+            "Log as",
+            list(food.MEALS),
+            index=food.MEALS.index(recent[choice][0]["meal"]),
+            key=f"food_repeat_meal_{choice}",
+        )
+        if button_col.button(
+            f"Log on {picked:%a %b %-d}",
+            type="primary",
+            width="stretch",
+            key="food_repeat_btn",
+        ):
+            chosen = [e for e in recent[choice] if e["name"] in keep]
+            api_client.copy_entries(token, chosen, picked, meal=target, source="web")
+            flash(f"Logged {len(chosen)} item{'s' if len(chosen) != 1 else ''}")
+            st.rerun()
+
+    section_header("weight")
+    weights = api_client.get_weights(token)
+    by_day = {w["measured_on"]: float(w["weight_lbs"]) for w in weights}
+    latest = float(weights[-1]["weight_lbs"]) if weights else 200.0
+    with st.form("weight_form"):
+        weight_col, save_col = st.columns([1, 1])
+        value = weight_col.number_input(
+            f"Weight on {picked:%a %b %-d} (lbs)",
+            min_value=50.0,
+            max_value=600.0,
+            value=by_day.get(picked.isoformat(), latest),
+            step=0.2,
+            format="%.1f",
+        )
+        if save_col.form_submit_button("Save weight", width="stretch"):
+            api_client.set_weight(token, picked, value)
+            flash(f"Saved {value:.1f} lbs")
+            st.rerun()
+    if weights:
+        frame = pd.DataFrame(weights)
+        frame["measured_on"] = pd.to_datetime(frame["measured_on"])
+        frame["weight_lbs"] = frame["weight_lbs"].astype(float)
+        frame["average"] = frame["weight_lbs"].rolling(7, min_periods=1).mean()
+        st.altair_chart(build_weight_chart(frame), width="stretch", theme=None)
+
+
+# %%
 # Router #
 
 PAGES = {
     "habits": page_habits,
     "workouts": page_workouts,
+    "food": page_food,
 }
 
 if require_login():

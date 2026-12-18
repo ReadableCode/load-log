@@ -233,6 +233,58 @@ date" has explicit `Edit` and `Delete` buttons:
 
 ---
 
+## Feature 3: Food Diary and Body Weight
+
+### Food diary — what it does
+
+A food diary whose main way in is an agent. The eater says what they ate; the
+agent finds the food in their own history, or adds it, and logs it.
+
+- Amounts are logged as said: a fraction of a package, grams, cups, servings.
+- Each food has a usual amount, kept apart from any one day's amount.
+- A past meal can be logged again, whole or with items left out, by date or by
+  the restaurant it was eaten at.
+- Modifications are recorded per entry (base item minus named parts, each with
+  its numbers), as is a share of someone else's plate.
+- Nothing is deleted. Entries are hidden, foods are archived, and
+  `scripts/backup_to_files.py` dumps every table.
+
+### Food arithmetic (`food.py`)
+
+Pure functions, no HTTP: `normalize_unit`, `resolve_servings`, `build_mod`,
+`entry_nutrition`, `totals`, `by_meal`, `describe_amount`.
+
+### Food data functions (`api_client.py`)
+
+`search_foods`, `get_food`, `save_food`, `get_entries`, `find_entries`,
+`add_entry`, `update_entry`, `set_entry_deleted`, `last_order`, `copy_entries`,
+`get_weights`, `set_weight`, `delete_weight`.
+
+### Agent tools (`load_log_mcp.py` — MCP stdio server)
+
+`food_search`, `food_save`, `food_log`, `food_day`, `food_history`,
+`food_repeat`, `food_entry_update`, `food_entry_delete`, `weight_log`,
+`weight_history`. The server logs in with `LOAD_LOG_USERNAME` /
+`LOAD_LOG_PASSWORD` and its instructions tell the agent the order to work in:
+history first, then an outside source, then log.
+
+```bash
+cd backend && PYTHONPATH=src uv run python src/load_log_mcp.py
+```
+
+### Web UI — food (`web/app.py` — Streamlit)
+
+The `food` page: the day's totals, entries by meal with their amounts and
+modifications, removing an entry, repeating a meal from the last 60 days, and
+logging weight with a trend chart. Built for a phone.
+
+### Importing a Lose It export (`scripts/import_loseit.py`)
+
+Dry run by default; `--apply` writes. See the script's docstring for what each
+export file becomes.
+
+---
+
 ## Data Access (PostgREST)
 
 There is no custom API. `api_client.py` calls PostgREST directly; PostgREST

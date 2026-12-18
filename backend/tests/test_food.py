@@ -1,0 +1,264 @@
+# %%
+"""Food diary arithmetic and the Lose It importer's row building.
+
+No database and no network: these check the rules the diary rests on (amounts,
+modifications, portions, unknown values) and that the importer turns export
+lines into the rows it claims to.
+"""
+
+# %%
+# Imports #
+
+import csv
+import os
+import sys
+
+import pytest
+
+import food
+
+sys.path.insert(
+    0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
+)
+
+import import_loseit  # noqa: E402
+
+# %%
+# Fixtures #
+
+# One serving of boxed mac and cheese, prepared; the box holds 3.5 of them.
+MAC = {"calories": 350, "protein_g": 9, "fat_g": 12, "carbs_g": 47, "sodium_mg": None}
+MAC_UNITS = {"box": 3.5, "g": 1 / 70}
+
+BURGER = {"calories": 300, "protein_g": 15, "fat_g": 13, "carbs_g": 32}
+BURGER_PARTS = [
+    {"name": "Ketchup", "calories": 10, "carbs_g": 2},
+    {"name": "Pickles", "calories": 0},
+]
+
+
+# %%
+# Units #
+
+
+def test_units_are_stored_one_way():
+    assert food.normalize_unit("Fluid ounces") == "fl oz"
+    assert food.normalize_unit(" Servings ") == "serving"
+    assert food.normalize_unit("Boxes") == "box"
+    assert food.normalize_unit("Dry Cup") == "dry cup"
+
+
+def test_a_fraction_of_a_package_is_servings():
+    assert food.resolve_servings(0.5, "box", MAC_UNITS) == 1.75
+    assert food.resolve_servings(2, "Servings", MAC_UNITS) == 2
+
+
+def test_a_weight_converts_through_the_one_the_food_defines():
+    assert food.resolve_servings(140, "g", MAC_UNITS) == pytest.approx(2)
+    assert food.resolve_servings(1, "oz", MAC_UNITS) == pytest.approx(28.349523 / 70)
+
+
+def test_an_unknown_unit_names_the_ones_that_work():
+    with pytest.raises(ValueError, match="box, g"):
+        food.resolve_servings(1, "cup", MAC_UNITS)
+
+
+# %%
+# Entries #
+
+
+def test_half_a_box_is_half_the_box():
+    eaten = food.entry_nutrition(MAC, 1.75, 1, [])
+    assert eaten["calories"] == 612.5
+    assert eaten["protein_g"] == 15.75
+
+
+def test_unknown_stays_unknown():
+    assert food.entry_nutrition(MAC, 1.75, 1, [])["sodium_mg"] is None
+    assert food.entry_nutrition(MAC, 1.75, 1, [])["fiber_g"] is None
+
+
+def test_plain_and_dry_removes_each_named_part():
+    mods = [
+        food.build_mod({"action": "remove", "name": "ketchup"}, 2, BURGER_PARTS),
+        food.build_mod({"action": "remove", "name": "mustard", "calories": 5}, 2),
+    ]
+    assert mods[0]["calories"] == -20 and mods[0]["carbs_g"] == -4
+    assert mods[1]["calories"] == -10
+    eaten = food.entry_nutrition(BURGER, 2, 1, mods)
+    assert eaten["calories"] == 570
+    assert eaten["carbs_g"] == 60
+    assert eaten["protein_g"] == 30
+
+
+def test_a_part_that_is_not_on_record_needs_its_numbers():
+    with pytest.raises(ValueError, match="Ketchup, Pickles"):
+        food.build_mod({"action": "remove", "name": "onions"}, 1, BURGER_PARTS)
+
+
+def test_a_swap_keeps_its_sign():
+    mod = food.build_mod(
+        {"action": "swap", "name": "fries for salad", "calories": -250}, 1
+    )
+    assert mod["calories"] == -250
+
+
+def test_a_share_of_someone_elses_plate():
+    eaten = food.entry_nutrition(MAC, 1, 0.5, [])
+    assert eaten["calories"] == 175
+    entry = {"quantity": 1, "unit": "serving", "portion": 0.5, "portion_of": "wife"}
+    assert food.describe_amount(entry) == "0.5 of wife's 1 serving"
+    assert (
+        food.describe_amount({"quantity": 0.5, "unit": "box", "portion": 1})
+        == "0.5 box"
+    )
+
+
+def test_day_totals_count_what_is_unknown():
+    day = food.totals(
+        [
+            {"calories": 100, "protein_g": 10},
+            {"calories": 200, "protein_g": None},
+        ]
+    )
+    assert day["calories"] == 300
+    assert day["protein_g"] == 10 and day["protein_g_unknown"] == 1
+    assert day["fiber_g"] is None
+
+
+# %%
+# Lose It import #
+
+LOG_HEADER = [
+    "Date",
+    "Name",
+    "Icon",
+    "Meal",
+    "Quantity",
+    "Units",
+    "Calories",
+    "Deleted",
+    *list(import_loseit.COLUMNS.values())[1:],
+]
+
+
+def log_line(day, name, meal, quantity, units, calories, deleted="0", protein="n/a"):
+    return [
+        day,
+        name,
+        "",
+        meal,
+        quantity,
+        units,
+        calories,
+        deleted,
+        "n/a",
+        protein,
+        "n/a",
+        "n/a",
+        "n/a",
+        "n/a",
+        "n/a",
+        "n/a",
+    ]
+
+
+@pytest.fixture
+def export_dir(tmp_path):
+    folder = tmp_path / "2026-01-02"
+    folder.mkdir()
+
+    def write(name, rows):
+        with open(folder / name, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows(rows)
+
+    write(
+        "food-logs.csv",
+        [
+            LOG_HEADER,
+            log_line("01/01/2026", "Mac", "Dinner", "0.5", "Box", "612.5"),
+            log_line("01/02/2026", "Mac", "Dinner", "0.5", "Box", "612.5"),
+            log_line("01/02/2026", "Mac", "Lunch", "0.75", "Box", "918.75"),
+            log_line(
+                "01/02/2026", "Mac", "Lunch", "140.0", "Grams", "700", deleted="1"
+            ),
+            log_line(
+                "01/02/2026",
+                "Big Dinner",
+                "Dinner",
+                "1.0",
+                "Serving",
+                "1,070",
+                protein="34",
+            ),
+            log_line(
+                "01/02/2026", "Yogurt", "Snacks", "150.0", "Grams", "90", protein="15"
+            ),
+        ],
+    )
+    write(
+        "custom-foods.csv",
+        [["Name", "UniqueId", "Brand"], ["Big Dinner", "x", "Some Place"]],
+    )
+    write(
+        "weights.csv",
+        [
+            ["Date", "Weight", "Last Updated", "Deleted"],
+            ["01/02/2026", "229.4", "2026-01-02T05:53:33-0600", "false"],
+        ],
+    )
+    write(
+        "daily-calorie-summary.csv",
+        [["Date", "Food cals"], ["01/01/2026", "612.5"], ["01/02/2026", "2691.25"]],
+    )
+    return str(folder)
+
+
+def test_import_builds_one_row_per_export_line(export_dir):
+    payload = import_loseit.build_payload(export_dir)
+    assert payload["weights"] == [
+        {
+            "measured_on": "2026-01-02",
+            "weight_lbs": 229.4,
+            "source": "loseit",
+            "source_updated_at": "2026-01-02T05:53:33-0600",
+        }
+    ]
+    assert len(payload["entries"]) == 6
+    assert [e["deleted"] for e in payload["entries"]] == [
+        False,
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+    assert payload["entries"][4]["calories"] == 1070
+    assert payload["entries"][4]["fat_g"] is None
+    assert payload["entries"][0]["source_ref"] == "2026-01-02/food-logs.csv:1"
+    assert import_loseit.calorie_check(export_dir, payload["entries"]) == []
+
+
+def test_import_keeps_the_usual_amount_apart_from_one_big_day(export_dir):
+    payload = import_loseit.build_payload(export_dir)
+    mac = next(f for f in payload["foods"] if f["name"] == "Mac")
+    assert (mac["usual_quantity"], mac["usual_unit"]) == (0.5, "box")
+    assert mac["serving_label"] == "1 box" and mac["calories"] == 1225
+    assert payload["units"]["Mac"] == {
+        "box": 1.0,
+        "g": pytest.approx(700 / 140 / 1225, abs=1e-6),
+    }
+
+
+def test_import_makes_a_weighed_food_one_serving_of_its_usual_weight(export_dir):
+    payload = import_loseit.build_payload(export_dir)
+    yogurt = next(f for f in payload["foods"] if f["name"] == "Yogurt")
+    assert yogurt["serving_label"] == "150 g" and yogurt["calories"] == 90
+    assert payload["entries"][5]["servings"] == 1
+    assert (
+        next(f for f in payload["foods"] if f["name"] == "Big Dinner")["brand"]
+        == "Some Place"
+    )
+
+
+# %%

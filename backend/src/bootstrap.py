@@ -13,7 +13,8 @@ on `load_log.deploy_meta`, so it is a no-op on every boot after the first. Only
 additive, idempotent statements live in the SQL files (I7). Failures are logged
 and the app serves anyway — the next boot retries.
 
-This replaced Alembic at SCHEMA_VERSION 1. Bump SCHEMA_VERSION when you add a
+This replaced Alembic at SCHEMA_VERSION 1; version 2 added body weight and the
+food diary (04_food_diary.sql). Bump SCHEMA_VERSION when you add a
 numbered file to SCHEMA_FILES.
 """
 
@@ -32,8 +33,8 @@ import config
 
 log = logging.getLogger("load_log.bootstrap")
 
-SCHEMA_FILES = ("02_schema.sql", "03_secure_users.sql")
-SCHEMA_VERSION = 1
+SCHEMA_FILES = ("02_schema.sql", "03_secure_users.sql", "04_food_diary.sql")
+SCHEMA_VERSION = 2
 
 
 def _find_deploy_dir() -> str:

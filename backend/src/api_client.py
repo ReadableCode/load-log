@@ -2,6 +2,7 @@
 # Imports #
 
 import os
+import re
 from datetime import date, timedelta
 
 import pandas as pd
@@ -11,6 +12,7 @@ import requests
 
 import bootstrap
 import config  # side effect: loads the repo .env into os.environ
+import food
 
 # %%
 # Config #
@@ -112,16 +114,42 @@ def _get(token: str, table: str, params: dict) -> list[dict]:
     return resp.json()
 
 
-def _post(token: str, table: str, body, params: dict | None = None) -> list[dict]:
+def _post(
+    token: str,
+    table: str,
+    body,
+    params: dict | None = None,
+    resolution: str | None = None,
+) -> list[dict]:
+    """Insert one row or a list of rows. `resolution` turns the insert into an
+    upsert on the columns named by params["on_conflict"]: 'ignore-duplicates'
+    leaves an existing row alone, 'merge-duplicates' overwrites it."""
+    headers = _headers(token, write=True)
+    if resolution:
+        headers["Prefer"] += f",resolution={resolution}"
     resp = requests.post(
         f"{POSTGREST_URL}/{table}",
-        headers=_headers(token, write=True),
+        headers=headers,
         params=params or {},
         json=body,
         timeout=TIMEOUT,
     )
     resp.raise_for_status()
     return resp.json() if resp.content else []
+
+
+def _get_all(token: str, table: str, params: dict, page: int = 1000) -> list[dict]:
+    """Every row a read matches, fetched a page at a time, so a server-side row
+    cap (PostgREST's db-max-rows) cannot cut a long history short unnoticed.
+    `params` must carry an `order` that is stable across pages."""
+    rows: list[dict] = []
+    while True:
+        chunk = _get(
+            token, table, {**params, "limit": str(page), "offset": str(len(rows))}
+        )
+        rows.extend(chunk)
+        if len(chunk) < page:
+            return rows
 
 
 def _patch(token: str, table: str, params: dict, body: dict) -> list[dict]:
@@ -556,3 +584,449 @@ def suggest_next_weight(
         if prev is not None and s["reps"] < prev["reps"]:
             return prev_max_weight
     return round(prev_max_weight + 5.0, 2)
+
+
+# %%
+# Body weight #
+
+
+def get_weights(
+    token: str, since: date | None = None, until: date | None = None
+) -> list[dict]:
+    """Weigh-ins, oldest first: measured_on, weight_lbs, source."""
+    params = {
+        "select": "measured_on,weight_lbs,source",
+        "order": "measured_on.asc",
+    }
+    bounds = []
+    if since is not None:
+        bounds.append(f"measured_on.gte.{since.isoformat()}")
+    if until is not None:
+        bounds.append(f"measured_on.lte.{until.isoformat()}")
+    if bounds:
+        params["and"] = f"({','.join(bounds)})"
+    return _get_all(token, "body_weights", params)
+
+
+def set_weight(
+    token: str, measured_on: date, weight_lbs: float, source: str = "manual"
+) -> dict:
+    """Record the weight for a day, replacing that day's earlier value."""
+    rows = _post(
+        token,
+        "body_weights",
+        {
+            "measured_on": measured_on.isoformat(),
+            "weight_lbs": weight_lbs,
+            "source": source,
+        },
+        params={"on_conflict": "measured_on"},
+        resolution="merge-duplicates",
+    )
+    return rows[0] if rows else {}
+
+
+def delete_weight(token: str, measured_on: date) -> None:
+    _delete(token, "body_weights", {"measured_on": f"eq.{measured_on.isoformat()}"})
+
+
+# %%
+# Foods #
+
+FOOD_SELECT = "*,food_units(unit,servings_per_unit),food_components(*)"
+ENTRY_SELECT = "*,food_entry_mods(*),foods(brand)"
+FOOD_FIELDS = (
+    "name",
+    "brand",
+    "serving_label",
+    *food.NUTRIENTS,
+    "usual_quantity",
+    "usual_unit",
+    "source",
+    "source_ref",
+    "note",
+    "archived",
+)
+
+
+def _words_filter(query: str, columns: tuple[str, ...]) -> str | None:
+    """A PostgREST `and` filter matching rows where every word of `query`
+    appears in at least one of `columns`, case-insensitively."""
+    words = re.findall(r"[\w'&%.-]+", query or "")
+    if not words:
+        return None
+    clauses = []
+    for word in words:
+        alternatives = ",".join(f'{column}.ilike."*{word}*"' for column in columns)
+        clauses.append(f"or({alternatives})")
+    return f"({','.join(clauses)})"
+
+
+def _in_list(ids) -> str:
+    return f"in.({','.join(str(i) for i in ids)})"
+
+
+def search_foods(token: str, query: str, limit: int = 10) -> list[dict]:
+    """Foods whose name or brand holds every word of `query`, most-logged first.
+
+    Each food carries its units and components, plus `times_logged` and
+    `last_logged` (the newest diary entry's date, amount, meal and place) so a
+    caller can tell the everyday food from a one-off of the same name."""
+    params = {
+        "select": FOOD_SELECT,
+        "archived": "is.false",
+        "order": "id.asc",
+        "limit": "200",
+    }
+    words = _words_filter(query, ("name", "brand"))
+    if words:
+        params["and"] = words
+    foods = _get(token, "foods", params)
+    if not foods:
+        return []
+    entries = _get_all(
+        token,
+        "food_entries",
+        {
+            "select": "food_id,eaten_on,meal,quantity,unit,portion,place",
+            "food_id": _in_list(f["id"] for f in foods),
+            "deleted": "is.false",
+            "order": "eaten_on.desc,id.desc",
+        },
+    )
+    for item in foods:
+        mine = [e for e in entries if e["food_id"] == item["id"]]
+        item["times_logged"] = len(mine)
+        item["last_logged"] = (
+            {k: v for k, v in mine[0].items() if k != "food_id"} if mine else None
+        )
+    foods.sort(
+        key=lambda f: (
+            f["times_logged"],
+            (f["last_logged"] or {}).get("eaten_on", ""),
+        ),
+        reverse=True,
+    )
+    return foods[:limit]
+
+
+def get_food(token: str, food_id: int) -> dict | None:
+    rows = _get(token, "foods", {"select": FOOD_SELECT, "id": f"eq.{food_id}"})
+    return rows[0] if rows else None
+
+
+def save_food(
+    token: str,
+    fields: dict,
+    units: dict[str, float] | None = None,
+    components: list[dict] | None = None,
+    food_id: int | None = None,
+) -> dict:
+    """Create a food, or change the given fields of an existing one.
+
+    `fields` holds foods columns; nutrition is for ONE serving. `units` maps a
+    unit to its servings per unit and `components` lists the food's parts with
+    their nutrition per serving. Both are added to what the food already has,
+    replacing a unit or component of the same name and leaving the rest.
+    """
+    body = {k: v for k, v in fields.items() if k in FOOD_FIELDS}
+    if "usual_unit" in body and body["usual_unit"]:
+        body["usual_unit"] = food.normalize_unit(body["usual_unit"])
+    if food_id is None:
+        if not (body.get("name") or "").strip() or body.get("calories") is None:
+            raise ValueError("a new food needs a name and its calories per serving")
+        food_id = _post(token, "foods", body)[0]["id"]
+    elif body:
+        if not _patch(token, "foods", {"id": f"eq.{food_id}"}, body):
+            raise ValueError(f"there is no food {food_id}")
+    if units:
+        _post(
+            token,
+            "food_units",
+            [
+                {
+                    "food_id": food_id,
+                    "unit": food.normalize_unit(unit),
+                    "servings_per_unit": per_unit,
+                }
+                for unit, per_unit in units.items()
+            ],
+            params={"on_conflict": "food_id,unit"},
+            resolution="merge-duplicates",
+        )
+    if components:
+        _post(
+            token,
+            "food_components",
+            [
+                {
+                    "food_id": food_id,
+                    "name": part["name"].strip(),
+                    **{key: part.get(key) for key in food.NUTRIENTS},
+                }
+                for part in components
+            ],
+            params={"on_conflict": "food_id,name"},
+            resolution="merge-duplicates",
+        )
+    saved = get_food(token, food_id)
+    if saved is None:
+        raise ValueError(f"there is no food {food_id}")
+    return saved
+
+
+# %%
+# Food diary #
+
+
+def get_entries(
+    token: str,
+    start: date,
+    end: date | None = None,
+    include_deleted: bool = False,
+) -> list[dict]:
+    """Diary entries from `start` through `end` (one day when `end` is omitted),
+    in the order they were logged, each with its modifications."""
+    end = end or start
+    params = {
+        "select": ENTRY_SELECT,
+        "and": f"(eaten_on.gte.{start.isoformat()},eaten_on.lte.{end.isoformat()})",
+        "order": "eaten_on.asc,id.asc",
+    }
+    if not include_deleted:
+        params["deleted"] = "is.false"
+    return _get_all(token, "food_entries", params)
+
+
+def find_entries(
+    token: str,
+    query: str = "",
+    place: str = "",
+    since: date | None = None,
+    until: date | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """Past diary entries, newest first. `query` matches words in the logged
+    name; `place` matches anywhere in where it was eaten."""
+    params = {
+        "select": ENTRY_SELECT,
+        "deleted": "is.false",
+        "order": "eaten_on.desc,id.desc",
+        "limit": str(limit),
+    }
+    clauses = []
+    words = _words_filter(query, ("name",))
+    if words:
+        clauses.append(words[1:-1])
+    if since is not None:
+        clauses.append(f"eaten_on.gte.{since.isoformat()}")
+    if until is not None:
+        clauses.append(f"eaten_on.lte.{until.isoformat()}")
+    if clauses:
+        params["and"] = f"({','.join(clauses)})"
+    if place.strip():
+        params["place"] = f"ilike.*{place.strip()}*"
+    return _get(token, "food_entries", params)
+
+
+def _insert_entry(token: str, entry: dict, mod_rows: list[dict]) -> dict:
+    """Insert an entry and its modifications. The two writes are separate
+    requests, so an entry whose modifications fail to save is taken back out
+    rather than left claiming numbers nothing explains."""
+    saved = _post(token, "food_entries", entry)[0]
+    if mod_rows:
+        try:
+            _post(
+                token,
+                "food_entry_mods",
+                [{**row, "entry_id": saved["id"]} for row in mod_rows],
+            )
+        except requests.RequestException:
+            _delete(token, "food_entries", {"id": f"eq.{saved['id']}"})
+            raise
+    rows = _get(
+        token, "food_entries", {"select": ENTRY_SELECT, "id": f"eq.{saved['id']}"}
+    )
+    return rows[0]
+
+
+def add_entry(
+    token: str,
+    food_id: int,
+    quantity: float,
+    unit: str,
+    meal: str,
+    eaten_on: date,
+    portion: float = 1.0,
+    portion_of: str | None = None,
+    place: str | None = None,
+    mods: list[dict] | None = None,
+    note: str | None = None,
+    source: str = "manual",
+) -> dict:
+    """Log one food: (food x amount + modifications) x portion.
+
+    `quantity` and `unit` are the amount as said (0.5 'box'); the unit must be
+    'serving', one the food defines, or a weight or volume convertible to one it
+    defines. `portion` is the share of that amount eaten and `portion_of` whose
+    plate it came from. `mods` are food.build_mod() inputs. Logging never
+    changes the food's usual amount.
+    """
+    meal = (meal or "").strip().lower()
+    if meal not in food.MEALS:
+        raise ValueError(f"meal is one of {', '.join(food.MEALS)}")
+    item = get_food(token, food_id)
+    if item is None:
+        raise ValueError(f"there is no food {food_id}")
+    servings = food.resolve_servings(quantity, unit, food.units_map(item["food_units"]))
+    mod_rows = [
+        food.build_mod(mod, servings, item["food_components"]) for mod in mods or []
+    ]
+    entry = {
+        "eaten_on": eaten_on.isoformat(),
+        "meal": meal,
+        "food_id": food_id,
+        "name": item["name"],
+        "quantity": quantity,
+        "unit": food.normalize_unit(unit),
+        "servings": round(servings, 4),
+        "portion": portion,
+        "portion_of": portion_of or None,
+        "place": place or None,
+        "note": note or None,
+        "source": source,
+        **food.entry_nutrition(item, servings, portion, mod_rows),
+    }
+    return _insert_entry(token, entry, mod_rows)
+
+
+def update_entry(token: str, entry_id: int, changes: dict) -> dict:
+    """Change an entry's quantity, portion, portion_of, meal, eaten_on, place or
+    note. A new quantity (same unit) or portion rescales the entry's numbers and
+    its modifications. To change the unit or the modifications, delete the entry
+    and log it again."""
+    allowed = {
+        "quantity",
+        "portion",
+        "portion_of",
+        "meal",
+        "eaten_on",
+        "place",
+        "note",
+    }
+    unknown = set(changes) - allowed
+    if unknown:
+        raise ValueError(f"an entry's {', '.join(sorted(unknown))} cannot be changed")
+    rows = _get(token, "food_entries", {"select": ENTRY_SELECT, "id": f"eq.{entry_id}"})
+    if not rows:
+        raise ValueError(f"there is no entry {entry_id}")
+    entry = rows[0]
+    body = dict(changes)
+    if "meal" in body:
+        body["meal"] = (body["meal"] or "").strip().lower()
+        if body["meal"] not in food.MEALS:
+            raise ValueError(f"meal is one of {', '.join(food.MEALS)}")
+    if isinstance(body.get("eaten_on"), date):
+        body["eaten_on"] = body["eaten_on"].isoformat()
+
+    amount = float(body.get("quantity", entry["quantity"])) / float(entry["quantity"])
+    share = float(body.get("portion", entry["portion"])) / float(entry["portion"])
+    if amount <= 0 or share <= 0:
+        raise ValueError("quantity and portion must be more than zero")
+    if amount != 1 or share != 1:
+        body.update(food.scaled(entry, amount * share))
+    if amount != 1:
+        if entry["servings"] is not None:
+            body["servings"] = round(float(entry["servings"]) * amount, 4)
+        for mod in entry["food_entry_mods"]:
+            _patch(
+                token,
+                "food_entry_mods",
+                {"id": f"eq.{mod['id']}"},
+                food.scaled(mod, amount),
+            )
+    if body:
+        _patch(token, "food_entries", {"id": f"eq.{entry_id}"}, body)
+    return _get(
+        token, "food_entries", {"select": ENTRY_SELECT, "id": f"eq.{entry_id}"}
+    )[0]
+
+
+def set_entry_deleted(token: str, entry_id: int, deleted: bool = True) -> None:
+    """Hide an entry from the diary, or bring it back. Nothing is removed."""
+    if not _patch(
+        token, "food_entries", {"id": f"eq.{entry_id}"}, {"deleted": deleted}
+    ):
+        raise ValueError(f"there is no entry {entry_id}")
+
+
+def last_order(token: str, place: str, before: date | None = None) -> list[dict]:
+    """Everything logged at the most recent meal at `place` (matched anywhere in
+    the recorded place, case-insensitively), optionally before a date."""
+    params = {
+        "select": "eaten_on,meal,place",
+        "deleted": "is.false",
+        "place": f"ilike.*{place.strip()}*",
+        "order": "eaten_on.desc,id.desc",
+        "limit": "1",
+    }
+    if before is not None:
+        params["eaten_on"] = f"lt.{before.isoformat()}"
+    latest = _get(token, "food_entries", params)
+    if not latest:
+        return []
+    return _get(
+        token,
+        "food_entries",
+        {
+            "select": ENTRY_SELECT,
+            "deleted": "is.false",
+            "eaten_on": f"eq.{latest[0]['eaten_on']}",
+            "meal": f"eq.{latest[0]['meal']}",
+            "place": f"eq.{latest[0]['place']}",
+            "order": "id.asc",
+        },
+    )
+
+
+def copy_entries(
+    token: str,
+    entries: list[dict],
+    eaten_on: date,
+    meal: str | None = None,
+    source: str = "manual",
+) -> list[dict]:
+    """Log `entries` again on another day, exactly as they were: same amounts,
+    portions, modifications, place and numbers. `meal` moves them to another
+    meal; omitted, each keeps its own."""
+    if meal is not None:
+        meal = meal.strip().lower()
+        if meal not in food.MEALS:
+            raise ValueError(f"meal is one of {', '.join(food.MEALS)}")
+    carried = (
+        "food_id",
+        "name",
+        "quantity",
+        "unit",
+        "servings",
+        "portion",
+        "portion_of",
+        "place",
+        "note",
+        *food.NUTRIENTS,
+    )
+    copies = []
+    for entry in entries:
+        body = {key: entry[key] for key in carried}
+        body.update(
+            eaten_on=eaten_on.isoformat(), meal=meal or entry["meal"], source=source
+        )
+        mod_rows = [
+            {key: mod[key] for key in ("action", "name", *food.NUTRIENTS)}
+            for mod in entry.get("food_entry_mods") or []
+        ]
+        copies.append(_insert_entry(token, body, mod_rows))
+    return copies
+
+
+# %%
