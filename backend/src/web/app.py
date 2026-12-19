@@ -1275,8 +1275,8 @@ def _history_set_editor(df: pd.DataFrame, ex_id: int) -> None:
 
 
 def _amount(value) -> str:
-    """A nutrient for display: a whole number, or a dash when unknown."""
-    return "—" if value is None else f"{float(value):,.0f}"
+    """A nutrient for display: a whole number, or "?" when unknown."""
+    return "?" if value is None else f"{float(value):,.0f}"
 
 
 def _food_row(entry: dict) -> str:

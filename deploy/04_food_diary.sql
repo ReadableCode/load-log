@@ -1,4 +1,4 @@
--- 04_food_diary.sql — body weight and the food diary. Applied by
+-- 04_food_diary.sql: body weight and the food diary. Applied by
 -- backend/src/bootstrap.py at app startup, after 03_secure_users.sql
 -- (SCHEMA_VERSION 2). Idempotent and additive only (I7), same rules as
 -- 02_schema.sql.

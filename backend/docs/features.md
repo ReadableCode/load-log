@@ -235,7 +235,7 @@ date" has explicit `Edit` and `Delete` buttons:
 
 ## Feature 3: Food Diary and Body Weight
 
-### Food diary — what it does
+### Food diary: what it does
 
 A food diary whose main way in is an agent. The eater says what they ate; the
 agent finds the food in their own history, or adds it, and logs it.
@@ -260,7 +260,7 @@ Pure functions, no HTTP: `normalize_unit`, `resolve_servings`, `build_mod`,
 `add_entry`, `update_entry`, `set_entry_deleted`, `last_order`, `copy_entries`,
 `get_weights`, `set_weight`, `delete_weight`.
 
-### Agent tools (`load_log_mcp.py` — MCP stdio server)
+### Agent tools (`load_log_mcp.py`, an MCP stdio server)
 
 `food_search`, `food_save`, `food_log`, `food_day`, `food_history`,
 `food_repeat`, `food_entry_update`, `food_entry_delete`, `weight_log`,
@@ -272,7 +272,7 @@ history first, then an outside source, then log.
 cd backend && PYTHONPATH=src uv run python src/load_log_mcp.py
 ```
 
-### Web UI — food (`web/app.py` — Streamlit)
+### Web UI: food (`web/app.py`, Streamlit)
 
 The `food` page: the day's totals, entries by meal with their amounts and
 modifications, removing an entry, repeating a meal from the last 60 days, and

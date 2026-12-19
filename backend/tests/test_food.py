@@ -204,7 +204,7 @@ def export_dir(tmp_path):
         "weights.csv",
         [
             ["Date", "Weight", "Last Updated", "Deleted"],
-            ["01/02/2026", "229.4", "2026-01-02T05:53:33-0600", "false"],
+            ["01/02/2026", "180.5", "2026-01-02T08:00:00-0000", "false"],
         ],
     )
     write(
@@ -219,9 +219,9 @@ def test_import_builds_one_row_per_export_line(export_dir):
     assert payload["weights"] == [
         {
             "measured_on": "2026-01-02",
-            "weight_lbs": 229.4,
+            "weight_lbs": 180.5,
             "source": "loseit",
-            "source_updated_at": "2026-01-02T05:53:33-0600",
+            "source_updated_at": "2026-01-02T08:00:00-0000",
         }
     ]
     assert len(payload["entries"]) == 6
