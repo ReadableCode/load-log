@@ -24,6 +24,16 @@ holding up.
   weight for progressive overload. Logged sets can be edited or deleted inline;
   per-exercise history shows total volume and estimated 1RM (Epley) over time.
 
+- **Food diary.** A diary built to be written by an agent: you say what you
+  ate, and it is logged through the tools in `backend/src/load_log_mcp.py`.
+  Your own history is the food database. Amounts are logged the way they were
+  eaten (half a box, 150 g, two slices), each food keeps a usual amount that
+  one unusual day does not change, a restaurant order can be repeated with one
+  item swapped, and what was left off an item or shared from someone else's
+  plate is recorded, not only the final numbers. The web page shows the day and
+  repeats past meals. Nothing is deleted, only hidden.
+- **Body weight.** One weigh-in per day, with a trend chart.
+
 ![Web workouts page](docs/screenshots/web_workouts.png)
 
 ![TUI habit heatmap](docs/screenshots/tui_habit_detail.png)
@@ -224,7 +234,7 @@ destructive change is a new numbered file plus a reviewed `SCHEMA_VERSION` bump,
 not something a boot can do by surprise.
 
 To add a column: edit `deploy/02_schema.sql` (or add `deploy/04_*.sql` and put it
-in `SCHEMA_FILES`), bump `SCHEMA_VERSION`, restart. Run it by hand if needed:
+in `SCHEMA_FILES` and the Dockerfile's `COPY`), bump `SCHEMA_VERSION`, restart. Run it by hand if needed:
 
 ```bash
 cd backend && uv run python src/bootstrap.py

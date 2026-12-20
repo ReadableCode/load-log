@@ -12,7 +12,9 @@ reads `load_log.users` over the superuser connection):
 - **Web** (Streamlit) — browser, charts and visualizations
 
 Features: daily habit tracker with GitHub-style heatmap, workout tracker with
-progressive overload guidance.
+progressive overload guidance, body weight, and a food diary written mainly by
+an agent through the MCP server in `backend/src/load_log_mcp.py` (web page to
+view the day and repeat meals; no TUI screen).
 
 Architecture: each client logs in in-process through the postgrest-auth
 library (verifies the password against `load_log.users` over the superuser
@@ -29,7 +31,9 @@ come from the `postgres-cluster-roles` service in the Docker repo
 backend/
 ├── src/
 │   ├── config.py      # env vars, walks up to find .env (loads it into os.environ)
-│   ├── api_client.py  # login + shared PostgREST HTTP client (used by web AND tui)
+│   ├── api_client.py  # login + shared PostgREST HTTP client (used by web, tui AND mcp)
+│   ├── food.py        # food diary arithmetic: units, modifications, portions, totals
+│   ├── load_log_mcp.py  # MCP stdio server: agent tools for the food diary and weight
 │   ├── main.py        # CLI entry point (stub)
 │   ├── bootstrap.py   # app-owned schema convergence, run from app startup
 │   ├── tui/           # Textual TUI (app.py, habits.py, workouts.py)
@@ -38,12 +42,13 @@ backend/
 ├── conftest.py        # puts src/ on the path for the test suite
 ├── tests/             # real-DB + real-PostgREST conformance tests
 ├── docker-entrypoint.sh  # deliberately inert (`exec "$@"`) — no migrations here
-├── scripts/           # one-off ops scripts (create_user.py, backup_to_files.py)
+├── scripts/           # ops scripts (create_user.py, backup_to_files.py, import_loseit.py)
 └── docs/              # architecture / schema / features
 
 deploy/                # applied by src/bootstrap.py at startup:
 ├── 02_schema.sql      #   tables, columns, grants
-└── 03_secure_users.sql#   I4 revokes on load_log.users
+├── 03_secure_users.sql#   I4 revokes on load_log.users
+└── 04_food_diary.sql  #   body weight and the food diary
                        # not applied by bootstrap:
 ├── compose.elitedesk.yaml # the author's server's service fragment
 └── historic/          #   one-shot SQL that already ran; must not run again
@@ -147,6 +152,18 @@ startup schema bootstrap and the `scripts/` helpers.
   library, in-process) reads it, as the superuser.
 - Confirm with the user before running any ad-hoc command that mutates rows in
   the shared Postgres.
+
+## Food Diary Rules
+
+- A food holds nutrition for ONE serving. An entry is
+  `(food x servings + modifications) x portion`, computed only in `src/food.py`.
+- Logging never changes a food's usual amount; only an explicit `save_food`
+  with `usual_quantity` does.
+- Nothing is deleted: entries are hidden (`deleted`), foods are archived.
+- Unknown nutrition is NULL, never zero.
+- A new deploy SQL file must also be added to the Dockerfile's `COPY`.
+- Imports are dry runs unless `--apply` is given, and are safe to repeat
+  (`source` + `source_ref` are unique).
 
 ## TUI Design Rules (Textual)
 

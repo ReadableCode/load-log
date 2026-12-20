@@ -64,7 +64,19 @@ def test_login_rejects_a_bad_password():
 
 
 @pytest.mark.parametrize(
-    "table", ["habits", "habit_completions", "exercises", "workout_sets"]
+    "table",
+    [
+        "habits",
+        "habit_completions",
+        "exercises",
+        "workout_sets",
+        "body_weights",
+        "foods",
+        "food_units",
+        "food_components",
+        "food_entries",
+        "food_entry_mods",
+    ],
 )
 def test_data_tables_are_readable(token, table):
     resp = requests.get(

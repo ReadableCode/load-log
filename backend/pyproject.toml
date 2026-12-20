@@ -26,6 +26,7 @@ dependencies = [
     "tzdata>=2024.1",  # zoneinfo data for python:3.13-slim (no system tzdata)
     "uvicorn>=0.34.0",
     "mypy>=2.4.0",
+    "mcp>=2.1.1",
 ]
 
 [project.scripts]

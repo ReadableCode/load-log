@@ -2,7 +2,8 @@
 
 Database: `apps` · schema: `load_log`
 
-Tables live in the `load_log` schema. `deploy/02_schema.sql` is the source of
+Tables live in the `load_log` schema. `deploy/02_schema.sql` (habits, workouts,
+users) and `deploy/04_food_diary.sql` (body weight, food diary) are the source of
 truth for their shape, applied by `backend/src/bootstrap.py` at app startup. The
 DDL below mirrors it.
 
@@ -138,6 +139,42 @@ construction: `CREATE ... IF NOT EXISTS` and `ADD COLUMN IF NOT EXISTS`, never
 change needs a reviewed, separate file — a boot must not be able to do one by
 surprise. Take a backup first with the read-only
 `backend/scripts/backup_to_files.py` (CSV/Parquet) before any risky change.
+
+---
+
+## Body Weight
+
+### `body_weights`
+
+One weigh-in per day (`measured_on` is unique), in pounds. `source` says where
+the row came from: `manual`, `agent`, or an import's name.
+
+---
+
+## Food Diary
+
+`deploy/04_food_diary.sql` holds the DDL and a comment on every column that
+needs one. The rule the tables implement, computed in `src/food.py`:
+
+    entry = (food x servings + modifications) x portion
+
+| Table | One row is | Notes |
+|---|---|---|
+| `foods` | a food, with nutrition for ONE serving | `usual_quantity` / `usual_unit` is the amount suggested next time and is never changed by logging. `source` / `source_ref` say where the numbers came from. Archived, never deleted. |
+| `food_units` | a unit the food can be logged in | `servings_per_unit`: a 3.5-serving box is 3.5, a gram of a 70 g serving is 1/70. `serving` is implied. Weights and volumes convert among themselves. |
+| `food_components` | a part of a food that can be left off | Nutrition the part contributes to one serving. |
+| `food_entries` | one thing eaten | The amount as said (`quantity`, `unit`), its `servings`, the `portion` of it eaten and whose it was (`portion_of`), the `place`, and a snapshot of the resulting nutrition. `deleted` hides a row; rows are never removed. |
+| `food_entry_mods` | something removed from, added to or swapped in one entry | Signed change to the entry's whole amount, before `portion`. |
+
+Nutrition columns are NULL when unknown. Unknown is not zero, and totals report
+how many entries were unknown.
+
+An entry keeps its own numbers, so changing a food later does not rewrite the
+diary, and repeating a past meal copies what was eaten then.
+
+Imported rows carry `source` and `source_ref` (the import's name and the row's
+position in its file), unique together, so an import can be run again without
+duplicating anything.
 
 ---
 
