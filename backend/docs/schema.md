@@ -3,7 +3,8 @@
 Database: `apps` · schema: `load_log`
 
 Tables live in the `load_log` schema. `deploy/02_schema.sql` (habits, workouts,
-users) and `deploy/04_food_diary.sql` (body weight, food diary) are the source of
+users) and `deploy/04_food_diary.sql` (body weight, food diary) and `deploy/05_goals_and_activity.sql` (calorie goal,
+activity) are the source of
 truth for their shape, applied by `backend/src/bootstrap.py` at app startup. The
 DDL below mirrors it.
 
@@ -175,6 +176,24 @@ diary, and repeating a past meal copies what was eaten then.
 Imported rows carry `source` and `source_ref` (the import's name and the row's
 position in its file), unique together, so an import can be run again without
 duplicating anything.
+
+---
+
+## Calorie Goal and Activity
+
+`deploy/05_goals_and_activity.sql` holds the DDL. The day's budget, computed in
+`src/food.py`:
+
+    budget = goal in force that day + that day's activity calories
+    remaining = budget - calories eaten
+
+| Table | One row is | Notes |
+|---|---|---|
+| `calorie_goals` | a goal that starts on `effective_from` | Calories for a day with no activity, and an optional protein goal. It holds until a later row takes over, so past days keep the goal they had. |
+| `activity_sessions` | one exercise session | `activity`, `minutes` and the `calories` it burned. When calories are not given, they are the median calories per minute of the last ten sessions of the same activity, times the minutes. `deleted` hides a row. |
+
+`activity_sessions` is separate from `workout_sets`: one records time and
+calories, the other the sets lifted.
 
 ---
 

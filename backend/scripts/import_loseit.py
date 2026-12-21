@@ -27,6 +27,10 @@ What the export gives and what becomes of it:
   used that unit, else its most-logged amount; its other units come from the
   ratio between log lines; its usual amount is the most-logged amount.
   custom-foods.csv supplies the brand.
+- exercise-logs.csv: one activity_sessions row per workout (weight lifting,
+  hiking, the watch's workouts), with Lose It's minutes and calories. Its
+  "Steps Bonus" and "Calorie Burn Bonus" lines are not workouts but daily
+  adjustments from a step counter, and are left out.
 - recipes.csv is not imported: its columns are shifted in the export (the
   calories column is missing), so its numbers cannot be trusted.
 """
@@ -59,6 +63,9 @@ import food  # noqa: E402
 
 SOURCE = "loseit"
 BATCH = 500
+
+# exercise-logs.csv lines that are a step counter's daily adjustment, not a workout.
+BONUS_LINES = ("Steps Bonus", "Calorie Burn Bonus")
 
 # Export column for each nutrient.
 COLUMNS = {
@@ -119,6 +126,27 @@ def build_weights(rows: list[dict]) -> list[dict]:
         for r in rows
         if not is_deleted(r)
     ]
+
+
+def build_activities(rows: list[dict], export: str) -> list[dict]:
+    """Workouts from exercise-logs.csv. Lose It stores calories burned as a
+    negative number and marks removed lines with a non-zero Deleted."""
+    sessions = []
+    for position, row in enumerate(rows, start=1):
+        if row["Name"].strip() in BONUS_LINES or (number(row["Quantity"]) or 0) <= 0:
+            continue
+        sessions.append(
+            {
+                "done_on": iso_date(row["Date"]),
+                "activity": row["Name"].strip(),
+                "minutes": number(row["Quantity"]),
+                "calories": round(abs(number(row["Calories"]) or 0.0), 1),
+                "deleted": (row.get("Deleted") or "0").strip() not in ("0", "false"),
+                "source": SOURCE,
+                "source_ref": f"{export}/exercise-logs.csv:{position}",
+            }
+        )
+    return sessions
 
 
 def _per_unit(row: dict) -> dict:
@@ -235,6 +263,9 @@ def build_payload(export_dir: str) -> dict:
     return {
         "export": export,
         "weights": build_weights(read_csv(export_dir, "weights.csv")),
+        "activities": build_activities(
+            read_csv(export_dir, "exercise-logs.csv"), export
+        ),
         "foods": foods,
         "units": units,
         "entries": entries,
@@ -282,6 +313,12 @@ def report(payload: dict, export_dir: str) -> None:
     print(
         f"  entries whose unit has no known size in servings: {payload['unresolved_units']} "
         "(kept with their amount and numbers; servings left empty)"
+    )
+    sessions = payload["activities"]
+    print(
+        f"  activity_sessions  {len(sessions)} rows "
+        f"({sum(s['deleted'] for s in sessions)} hidden): "
+        f"{dict(collections.Counter(s['activity'] for s in sessions))}"
     )
     for key in food.NUTRIENTS[1:]:
         missing = sum(1 for e in entries if e[key] is None)
@@ -352,6 +389,9 @@ def apply(payload: dict) -> None:
     )
     print(
         f"  foods         +{_insert(token, 'foods', payload['foods'], 'source,source_ref')}"
+    )
+    print(
+        f"  activity_sessions  +{_insert(token, 'activity_sessions', payload['activities'], 'source,source_ref')}"
     )
     ids = {
         row["source_ref"]: row["id"]

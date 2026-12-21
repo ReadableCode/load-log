@@ -30,6 +30,8 @@ FOOD_TABLES = (
     "food_components",
     "food_entries",
     "food_entry_mods",
+    "calorie_goals",
+    "activity_sessions",
 )
 
 

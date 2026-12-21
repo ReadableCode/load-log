@@ -31,7 +31,7 @@ COPY backend/.streamlit/ ./.streamlit/
 # /app/deploy — bootstrap finds them by searching upward for deploy/02_schema.sql
 # rather than by a fixed relative path, so this layout and the repo layout both
 # resolve.
-COPY deploy/02_schema.sql deploy/03_secure_users.sql deploy/04_food_diary.sql ./deploy/
+COPY deploy/02_schema.sql deploy/03_secure_users.sql deploy/04_food_diary.sql deploy/05_goals_and_activity.sql ./deploy/
 
 COPY backend/docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x ./docker-entrypoint.sh

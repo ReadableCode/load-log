@@ -76,6 +76,8 @@ def test_login_rejects_a_bad_password():
         "food_components",
         "food_entries",
         "food_entry_mods",
+        "calorie_goals",
+        "activity_sessions",
     ],
 )
 def test_data_tables_are_readable(token, table):

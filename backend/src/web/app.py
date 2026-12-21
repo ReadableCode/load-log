@@ -1346,6 +1346,93 @@ def _recent_meals(token: str, picked: date) -> dict[str, list[dict]]:
     return labelled
 
 
+def _render_activity(
+    token: str, picked: date, sessions: list[dict], goal: dict | None
+) -> None:
+    """The day's exercise, each session adding its calories to the budget, with
+    forms to log a session and to set the calorie goal."""
+    earned = sum(float(s["calories"]) for s in sessions)
+    section_header(f"activity · +{_amount(earned)} cal")
+    if not sessions:
+        st.caption("No activity logged for this day.")
+    st.markdown(
+        "".join(
+            '<div class="ll-food"><div>'
+            f'<div class="ll-food-name">{html.escape(s["activity"])}</div>'
+            f'<div class="ll-food-sub">{float(s["minutes"]):g} min</div></div>'
+            f'<div class="ll-food-cal">+{_amount(s["calories"])}</div></div>'
+            for s in sessions
+        ),
+        unsafe_allow_html=True,
+    )
+    with st.expander("log activity"):
+        known = sorted(
+            {
+                s["activity"]
+                for s in api_client.find_activities(token, limit=200)
+                if float(s["calories"]) > 0
+            }
+        )
+        with st.form("activity_form"):
+            name = st.selectbox(
+                "Activity", known, accept_new_options=True, key="activity_name"
+            )
+            minutes = st.number_input(
+                "Minutes", min_value=1, max_value=600, value=45, step=5
+            )
+            stated = st.number_input(
+                "Calories (0 works them out from past sessions)",
+                min_value=0,
+                max_value=5000,
+                value=0,
+                step=10,
+            )
+            if st.form_submit_button("Log activity", width="stretch"):
+                try:
+                    session = api_client.add_activity(
+                        token, picked, name or "", minutes, calories=stated or None
+                    )
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    flash(
+                        f"Logged {session['activity']}: +{_amount(session['calories'])} cal"
+                    )
+                    st.rerun()
+        if sessions:
+            labels = {
+                f"{s['activity']} · {float(s['minutes']):g} min": s for s in sessions
+            }
+            choice = st.selectbox("Session", list(labels), key="activity_remove_pick")
+            if st.button("Remove session", key="activity_remove_btn"):
+                api_client.set_activity_deleted(token, labels[choice]["id"])
+                flash(f"Removed {labels[choice]['activity']}")
+                st.rerun()
+    with st.expander("calorie goal"):
+        st.caption(
+            "Calories for a day with no exercise. Activity is added on top. "
+            "A new goal starts on the day shown above; earlier days keep theirs."
+        )
+        with st.form("goal_form"):
+            calories = st.number_input(
+                "Daily calories",
+                min_value=800,
+                max_value=6000,
+                value=int(float(goal["calories"])) if goal else 2000,
+                step=25,
+            )
+            if st.form_submit_button(f"Set from {picked:%a %b %-d}", width="stretch"):
+                api_client.set_goal(
+                    token,
+                    calories,
+                    picked,
+                    protein_g=goal.get("protein_g") if goal else None,
+                    note=goal.get("note") if goal else None,
+                )
+                flash(f"Goal set to {calories:,} cal")
+                st.rerun()
+
+
 def page_food():
     page_header(
         "food",
@@ -1358,12 +1445,33 @@ def page_food():
     picked = date_col.date_input("Day", value=today, max_value=today, key="food_date")
     entries = api_client.get_entries(token, picked)
     day = food.totals(entries)
+    goal = api_client.get_goal(token, picked)
+    sessions = api_client.get_activities(token, picked)
+    budget = food.day_budget(goal, sessions, entries)
+    if budget["budget"] is None:
+        left_tile = ("left", "?", "no calorie goal set")
+    else:
+        left_tile = (
+            "left",
+            _amount(budget["remaining"]),
+            f"of {_amount(budget['budget'])}: goal {_amount(budget['goal'])}"
+            f" + activity {_amount(budget['activity'])}",
+        )
+    protein_goal = budget["protein_goal_g"]
     stat_tiles(
         [
-            ("calories", _amount(day["calories"]), f"{picked:%a %b %-d}"),
-            ("protein", f"{_amount(day['protein_g'])} <span>g</span>", "eaten"),
-            ("carbs", f"{_amount(day['carbs_g'])} <span>g</span>", "eaten"),
-            ("fat", f"{_amount(day['fat_g'])} <span>g</span>", "eaten"),
+            left_tile,
+            ("eaten", _amount(day["calories"]), f"{picked:%a %b %-d}"),
+            (
+                "protein",
+                f"{_amount(day['protein_g'])} <span>g</span>",
+                f"of {_amount(protein_goal)} g" if protein_goal else "eaten",
+            ),
+            (
+                "carbs / fat",
+                f"{_amount(day['carbs_g'])} <span>/</span> {_amount(day['fat_g'])} <span>g</span>",
+                "eaten",
+            ),
         ]
     )
 
@@ -1384,6 +1492,8 @@ def page_food():
                 api_client.set_entry_deleted(token, labels[choice]["id"])
                 flash(f"Removed {labels[choice]['name']}")
                 st.rerun()
+
+    _render_activity(token, picked, sessions, goal)
 
     section_header("repeat a meal")
     recent = _recent_meals(token, picked)

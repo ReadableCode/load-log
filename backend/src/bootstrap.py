@@ -14,7 +14,8 @@ additive, idempotent statements live in the SQL files (I7). Failures are logged
 and the app serves anyway — the next boot retries.
 
 This replaced Alembic at SCHEMA_VERSION 1; version 2 added body weight and the
-food diary (04_food_diary.sql). Bump SCHEMA_VERSION when you add a
+food diary (04_food_diary.sql); version 3 the calorie goal and activity
+(05_goals_and_activity.sql). Bump SCHEMA_VERSION when you add a
 numbered file to SCHEMA_FILES.
 """
 
@@ -33,8 +34,13 @@ import config
 
 log = logging.getLogger("load_log.bootstrap")
 
-SCHEMA_FILES = ("02_schema.sql", "03_secure_users.sql", "04_food_diary.sql")
-SCHEMA_VERSION = 2
+SCHEMA_FILES = (
+    "02_schema.sql",
+    "03_secure_users.sql",
+    "04_food_diary.sql",
+    "05_goals_and_activity.sql",
+)
+SCHEMA_VERSION = 3
 
 
 def _find_deploy_dir() -> str:

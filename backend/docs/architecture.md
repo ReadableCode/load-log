@@ -40,7 +40,7 @@ load-log/
 │   └── Dockerfile
 ├── compose.yaml               # self-contained stack (own PG+PostgREST+web app)
 ├── compose.external.yaml      # web container alone → existing PG+PostgREST
-├── deploy/                    # 02_schema.sql, 03_secure_users.sql, 04_food_diary.sql (applied at
+├── deploy/                    # 02_schema.sql through 05_goals_and_activity.sql (applied at
 │                              #   startup), compose.elitedesk.yaml (the server's
 │                              #   service fragment), historic/ (already run)
 ├── data/                      # personal goal markdown + data backups
@@ -171,7 +171,8 @@ EliteDesk deployment is backed by the shared Postgres on the EliteDesk host
 | load-log-streamlit  | 8505      | 8505           |
 
 There is no hand-run deploy SQL. The app applies `deploy/02_schema.sql`,
-`deploy/03_secure_users.sql` and `deploy/04_food_diary.sql` itself at startup (`src/bootstrap.py`), and the
+`deploy/03_secure_users.sql`, `deploy/04_food_diary.sql` and
+`deploy/05_goals_and_activity.sql` itself at startup (`src/bootstrap.py`), and the
 cluster-wide PostgREST roles come from the `postgres-cluster-roles` service in
 the Docker repo (`Docker/postgres/cluster_roles.sql`). Deploy commands live in
 `~/GitHub/Docker/README.md`.

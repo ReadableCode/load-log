@@ -33,6 +33,10 @@ holding up.
   plate is recorded, not only the final numbers. The web page shows the day and
   repeats past meals. Nothing is deleted, only hidden.
 - **Body weight.** One weigh-in per day, with a trend chart.
+- **Calorie goal and activity.** The goal is the calories for a day with no
+  exercise. An activity session (45 minutes of weight lifting) adds what it
+  burned to that day's budget, worked out from your own past sessions of the
+  same activity, so the day shows goal, activity, eaten and what is left.
 
 ![Web workouts page](docs/screenshots/web_workouts.png)
 

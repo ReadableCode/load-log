@@ -260,11 +260,23 @@ Pure functions, no HTTP: `normalize_unit`, `resolve_servings`, `build_mod`,
 `add_entry`, `update_entry`, `set_entry_deleted`, `last_order`, `copy_entries`,
 `get_weights`, `set_weight`, `delete_weight`.
 
+### Calorie goal and activity
+
+The goal is the calories for a day with no exercise (`goal_set`). A session
+logged with `activity_log` adds its calories to that day's budget. Calories for
+a session come from the eater's own past sessions of the same activity unless
+given. `food.day_budget` returns goal, activity, budget, eaten and remaining;
+`food.activity_rate` is the calories per minute.
+
+Data functions: `get_goal`, `get_goals`, `set_goal`, `get_activities`,
+`find_activities`, `add_activity`, `set_activity_deleted`, `day_budget`.
+
 ### Agent tools (`load_log_mcp.py`, an MCP stdio server)
 
 `food_search`, `food_save`, `food_log`, `food_day`, `food_history`,
-`food_repeat`, `food_entry_update`, `food_entry_delete`, `weight_log`,
-`weight_history`. The server logs in with `LOAD_LOG_USERNAME` /
+`food_repeat`, `food_entry_update`, `food_entry_delete`, `goal_set`,
+`goal_history`, `activity_log`, `activity_history`, `activity_delete`,
+`weight_log`, `weight_history`. The server logs in with `LOAD_LOG_USERNAME` /
 `LOAD_LOG_PASSWORD` and its instructions tell the agent the order to work in:
 history first, then an outside source, then log.
 
@@ -274,7 +286,8 @@ cd backend && PYTHONPATH=src uv run python src/load_log_mcp.py
 
 ### Web UI: food (`web/app.py`, Streamlit)
 
-The `food` page: the day's totals, entries by meal with their amounts and
+The `food` page: calories left against the day's budget, the day's totals,
+activity sessions with forms to log one and to set the goal, entries by meal with their amounts and
 modifications, removing an entry, repeating a meal from the last 60 days, and
 logging weight with a trend chart. Built for a phone.
 

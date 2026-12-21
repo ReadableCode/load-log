@@ -48,7 +48,8 @@ backend/
 deploy/                # applied by src/bootstrap.py at startup:
 ├── 02_schema.sql      #   tables, columns, grants
 ├── 03_secure_users.sql#   I4 revokes on load_log.users
-└── 04_food_diary.sql  #   body weight and the food diary
+├── 04_food_diary.sql  #   body weight and the food diary
+└── 05_goals_and_activity.sql  # calorie goal and activity sessions
                        # not applied by bootstrap:
 ├── compose.elitedesk.yaml # the author's server's service fragment
 └── historic/          #   one-shot SQL that already ran; must not run again
@@ -159,7 +160,11 @@ startup schema bootstrap and the `scripts/` helpers.
   `(food x servings + modifications) x portion`, computed only in `src/food.py`.
 - Logging never changes a food's usual amount; only an explicit `save_food`
   with `usual_quantity` does.
-- Nothing is deleted: entries are hidden (`deleted`), foods are archived.
+- Nothing is deleted: entries and activity sessions are hidden (`deleted`),
+  foods are archived.
+- The calorie goal is for a day with no exercise; a day's budget is that goal
+  plus its activity sessions' calories (`food.day_budget`). Activity sessions
+  (`activity_sessions`) are not the lifting sets in `workout_sets`.
 - Unknown nutrition is NULL, never zero.
 - A new deploy SQL file must also be added to the Dockerfile's `COPY`.
 - Imports are dry runs unless `--apply` is given, and are safe to repeat
