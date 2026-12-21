@@ -33,6 +33,7 @@ backend/
 │   ├── config.py      # env vars, walks up to find .env (loads it into os.environ)
 │   ├── api_client.py  # login + shared PostgREST HTTP client (used by web, tui AND mcp)
 │   ├── food.py        # food diary arithmetic: units, modifications, portions, totals
+│   ├── food_report.py # the food summary page (today and the last 7 days) as HTML
 │   ├── load_log_mcp.py  # MCP stdio server: agent tools for the food diary and weight
 │   ├── main.py        # CLI entry point (stub)
 │   ├── bootstrap.py   # app-owned schema convergence, run from app startup

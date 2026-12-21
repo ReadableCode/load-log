@@ -276,13 +276,19 @@ Data functions: `get_goal`, `get_goals`, `set_goal`, `get_activities`,
 `food_search`, `food_save`, `food_log`, `food_day`, `food_history`,
 `food_repeat`, `food_entry_update`, `food_entry_delete`, `goal_set`,
 `goal_history`, `activity_log`, `activity_history`, `activity_delete`,
-`weight_log`, `weight_history`. The server logs in with `LOAD_LOG_USERNAME` /
+`weight_log`, `weight_history`, `food_summary`. The server logs in with `LOAD_LOG_USERNAME` /
 `LOAD_LOG_PASSWORD` and its instructions tell the agent the order to work in:
 history first, then an outside source, then log.
 
 ```bash
 cd backend && PYTHONPATH=src uv run python src/load_log_mcp.py
 ```
+
+`food_summary` is how the eater is doing: the day against its goal and the 7
+days ending that day, each over or under its own budget (`food.week_days`,
+`food.week_total`). A day with nothing logged is not counted as under. It also
+writes the same numbers as one self-contained page (`food_report.render`) and
+returns its path, so an agent can show it. Calories and protein only.
 
 ### Web UI: food (`web/app.py`, Streamlit)
 
