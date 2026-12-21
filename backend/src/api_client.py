@@ -676,12 +676,11 @@ def search_foods(token: str, query: str, limit: int = 10) -> list[dict]:
         "select": FOOD_SELECT,
         "archived": "is.false",
         "order": "id.asc",
-        "limit": "200",
     }
     words = _words_filter(query, ("name", "brand"))
     if words:
         params["and"] = words
-    foods = _get(token, "foods", params)
+    foods = _get_all(token, "foods", params)
     if not foods:
         return []
     entries = _get_all(

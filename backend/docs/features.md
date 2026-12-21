@@ -287,7 +287,9 @@ cd backend && PYTHONPATH=src uv run python src/load_log_mcp.py
 ### Web UI: food (`web/app.py`, Streamlit)
 
 The `food` page: calories left against the day's budget, the day's totals,
-activity sessions with forms to log one and to set the goal, entries by meal with their amounts and
+activity sessions with forms to log one and to set the goal, all four meals
+each with its entries, a remove button per entry and a picker to add a food
+from your own foods with their amounts and
 modifications, removing an entry, repeating a meal from the last 60 days, and
 logging weight with a trend chart. Built for a phone.
 
