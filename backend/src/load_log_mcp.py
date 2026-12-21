@@ -60,6 +60,13 @@ A food's nutrition is for ONE serving. An entry is
   "same as last time, different drink" is food_repeat with the old drink's
   entry id skipped, then food_log for the new drink.
 
+Calories for the day: goal_set holds the goal for a day with NO exercise.
+activity_log adds a session (45 minutes of weight training) and its calories
+are added to that day's budget, so budget = goal + activity and remaining =
+budget - eaten. food_day and food_log report all of it. Before logging an
+activity, look at activity_history and reuse the name already there, so its
+past sessions can supply the calories per minute.
+
 Dates are YYYY-MM-DD and default to today. Meals are breakfast, lunch, dinner
 and snacks. Deleting an entry hides it; nothing is ever removed. Unknown
 nutrition is null, never zero. Say so when a number is an estimate.
@@ -127,6 +134,16 @@ def optional_day(text: str) -> date | None:
 def nutrition_given(**values) -> dict:
     """The nutrition arguments a caller actually passed (-1 means not given)."""
     return {key: value for key, value in values.items() if value >= 0}
+
+
+def day_summary(day: date) -> dict:
+    """What a write reports back about its day: the totals eaten and where the
+    calories stand against the goal."""
+    entries = api_client.get_entries(token(), day)
+    return {
+        "day_totals": food.totals(entries),
+        "day_calories": api_client.day_budget(token(), day, entries),
+    }
 
 
 def slim_entry(entry: dict) -> dict:
@@ -306,7 +323,7 @@ def food_log(
     )
     return {
         "logged": slim_entry(entry),
-        "day_totals": food.totals(api_client.get_entries(token(), day_of(day))),
+        **day_summary(day_of(day)),
     }
 
 
@@ -319,6 +336,8 @@ def food_day(day: str = "") -> dict:
     entries = api_client.get_entries(token(), day_of(day))
     return {
         "date": day_of(day).isoformat(),
+        "calories": api_client.day_budget(token(), day_of(day), entries),
+        "activity": api_client.get_activities(token(), day_of(day)),
         "totals": food.totals(entries),
         "meals": {
             meal: {
@@ -395,7 +414,7 @@ def food_repeat(
     )
     return {
         "logged": [slim_entry(e) for e in copies],
-        "day_totals": food.totals(api_client.get_entries(token(), day_of(day))),
+        **day_summary(day_of(day)),
     }
 
 
@@ -438,6 +457,89 @@ def food_entry_update(
 def food_entry_delete(entry_id: int, restore: bool = False) -> dict:
     api_client.set_entry_deleted(token(), entry_id, deleted=not restore)
     return {"entry_id": entry_id, "deleted": not restore}
+
+
+# %%
+# Goal and activity tools #
+
+
+@tool(
+    description=(
+        "Set the user's daily calorie goal from a day onward (default today): the calories for a day with "
+        "no exercise. Activity logged on a day is added on top. Earlier days keep the goal they had. "
+        "protein_g is an optional daily protein goal; note says how the number was arrived at."
+    )
+)
+def goal_set(
+    calories: float, protein_g: float = -1, day: str = "", note: str = ""
+) -> dict:
+    return api_client.set_goal(
+        token(),
+        calories,
+        day_of(day),
+        protein_g=protein_g if protein_g >= 0 else None,
+        note=note.strip() or None,
+    )
+
+
+@tool(
+    description="Every calorie goal the user has had, oldest first, with the day each started."
+)
+def goal_history() -> list:
+    return api_client.get_goals(token())
+
+
+@tool(
+    description=(
+        "Log exercise: an activity and its minutes (weight lifting, 45). Its calories are added to that "
+        "day's calorie budget. Leave calories out to work them out from the user's past sessions of the "
+        "same activity (calories per minute x minutes); give them when the user states a number or the "
+        "activity is new. Use the activity name activity_history already has. Returns the session and the "
+        "day's calories."
+    )
+)
+def activity_log(
+    activity: str, minutes: float, calories: float = -1, day: str = "", note: str = ""
+) -> dict:
+    session = api_client.add_activity(
+        token(),
+        day_of(day),
+        activity,
+        minutes,
+        calories=calories if calories >= 0 else None,
+        note=note.strip() or None,
+        source="agent",
+    )
+    return {
+        "logged": session,
+        "day_calories": api_client.day_budget(token(), day_of(day)),
+    }
+
+
+@tool(
+    description=(
+        "Past exercise sessions, newest first: activity, minutes and calories. activity matches words in "
+        "the name; since / until are YYYY-MM-DD, both inclusive."
+    )
+)
+def activity_history(
+    activity: str = "", since: str = "", until: str = "", max_results: int = 50
+) -> list:
+    return api_client.find_activities(
+        token(),
+        activity=activity,
+        since=optional_day(since),
+        until=optional_day(until),
+        limit=max(1, min(max_results, 500)),
+    )
+
+
+@tool(
+    description="Hide an exercise session (restore true brings it back). Its calories leave that day's budget."
+)
+def activity_delete(session_id: int, restore: bool = False) -> dict:
+    api_client.set_activity_deleted(token(), session_id, deleted=not restore)
+    return {"session_id": session_id, "deleted": not restore}
 
 
 # %%

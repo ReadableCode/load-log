@@ -241,6 +241,38 @@ def totals(entries: list[dict]) -> dict:
     return out
 
 
+def activity_rate(sessions: list[dict], recent: int = 10) -> float | None:
+    """Calories per minute for an activity, from its own past sessions: the
+    median of the `recent` newest that recorded calories. None when there are
+    none to go by. `sessions` are newest first."""
+    rates = sorted(
+        float(s["calories"]) / float(s["minutes"])
+        for s in [s for s in sessions if float(s["calories"]) > 0][:recent]
+    )
+    if not rates:
+        return None
+    middle = len(rates) // 2
+    return rates[middle] if len(rates) % 2 else (rates[middle - 1] + rates[middle]) / 2
+
+
+def day_budget(goal: dict | None, sessions: list[dict], entries: list[dict]) -> dict:
+    """The day's calories: the goal for a day with no activity, what activity
+    added, the budget they make, what was eaten and what is left. Goal, budget
+    and remaining are None when no goal is set."""
+    earned = _tidy(sum(float(s["calories"]) for s in sessions)) or 0.0
+    eaten = totals(entries)["calories"] or 0.0
+    base = None if goal is None else float(goal["calories"])
+    return {
+        "goal": base,
+        "activity": earned,
+        "budget": None if base is None else _tidy(base + earned),
+        "eaten": eaten,
+        "remaining": None if base is None else _tidy(base + earned - eaten),
+        "protein_goal_g": None if goal is None else _number(goal.get("protein_g")),
+        "protein_eaten_g": totals(entries)["protein_g"],
+    }
+
+
 def by_meal(entries: list[dict]) -> dict[str, list[dict]]:
     """Entries grouped by meal, in the order meals are eaten."""
     grouped: dict[str, list[dict]] = {meal: [] for meal in MEALS}

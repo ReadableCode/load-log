@@ -1030,3 +1030,172 @@ def copy_entries(
 
 
 # %%
+# Calorie goal #
+
+
+def get_goal(token: str, day: date) -> dict | None:
+    """The calorie goal in force on `day`: the newest one that had started."""
+    rows = _get(
+        token,
+        "calorie_goals",
+        {
+            "select": "effective_from,calories,protein_g,note",
+            "effective_from": f"lte.{day.isoformat()}",
+            "order": "effective_from.desc",
+            "limit": "1",
+        },
+    )
+    return rows[0] if rows else None
+
+
+def get_goals(token: str) -> list[dict]:
+    """Every calorie goal there has been, oldest first."""
+    return _get_all(
+        token,
+        "calorie_goals",
+        {
+            "select": "effective_from,calories,protein_g,note",
+            "order": "effective_from.asc",
+        },
+    )
+
+
+def set_goal(
+    token: str,
+    calories: float,
+    effective_from: date,
+    protein_g: float | None = None,
+    note: str | None = None,
+) -> dict:
+    """Set the calorie goal from a day onward (for a day with no activity).
+    Earlier days keep the goal they had; a goal already starting that day is
+    replaced."""
+    if calories <= 0:
+        raise ValueError("calories must be more than zero")
+    rows = _post(
+        token,
+        "calorie_goals",
+        {
+            "effective_from": effective_from.isoformat(),
+            "calories": calories,
+            "protein_g": protein_g,
+            "note": note or None,
+        },
+        params={"on_conflict": "effective_from"},
+        resolution="merge-duplicates",
+    )
+    return rows[0] if rows else {}
+
+
+# %%
+# Activity #
+
+ACTIVITY_SELECT = "id,done_on,activity,minutes,calories,note,source"
+
+
+def get_activities(token: str, start: date, end: date | None = None) -> list[dict]:
+    """Activity sessions from `start` through `end` (one day when omitted)."""
+    end = end or start
+    return _get_all(
+        token,
+        "activity_sessions",
+        {
+            "select": ACTIVITY_SELECT,
+            "and": f"(done_on.gte.{start.isoformat()},done_on.lte.{end.isoformat()})",
+            "deleted": "is.false",
+            "order": "done_on.asc,id.asc",
+        },
+    )
+
+
+def find_activities(
+    token: str,
+    activity: str = "",
+    since: date | None = None,
+    until: date | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """Past sessions, newest first. `activity` matches words in the name."""
+    params = {
+        "select": ACTIVITY_SELECT,
+        "deleted": "is.false",
+        "order": "done_on.desc,id.desc",
+        "limit": str(limit),
+    }
+    clauses = []
+    words = _words_filter(activity, ("activity",))
+    if words:
+        clauses.append(words[1:-1])
+    if since is not None:
+        clauses.append(f"done_on.gte.{since.isoformat()}")
+    if until is not None:
+        clauses.append(f"done_on.lte.{until.isoformat()}")
+    if clauses:
+        params["and"] = f"({','.join(clauses)})"
+    return _get(token, "activity_sessions", params)
+
+
+def add_activity(
+    token: str,
+    done_on: date,
+    activity: str,
+    minutes: float,
+    calories: float | None = None,
+    note: str | None = None,
+    source: str = "manual",
+) -> dict:
+    """Log a session. Without `calories`, they come from the rate of past
+    sessions of the same activity (food.activity_rate) times the minutes."""
+    activity = activity.strip()
+    if not activity or minutes <= 0:
+        raise ValueError("an activity needs a name and minutes above zero")
+    if calories is None:
+        past = _get(
+            token,
+            "activity_sessions",
+            {
+                "select": "minutes,calories",
+                "activity": f"ilike.{activity}",
+                "deleted": "is.false",
+                "order": "done_on.desc,id.desc",
+                "limit": "50",
+            },
+        )
+        rate = food.activity_rate(past)
+        if rate is None:
+            raise ValueError(
+                f"no past '{activity}' session has calories to go by: give calories"
+            )
+        calories = round(rate * minutes)
+    rows = _post(
+        token,
+        "activity_sessions",
+        {
+            "done_on": done_on.isoformat(),
+            "activity": activity,
+            "minutes": minutes,
+            "calories": calories,
+            "note": note or None,
+            "source": source,
+        },
+        params={"select": ACTIVITY_SELECT},
+    )
+    return rows[0]
+
+
+def set_activity_deleted(token: str, session_id: int, deleted: bool = True) -> None:
+    """Hide a session, or bring it back. Nothing is removed."""
+    if not _patch(
+        token, "activity_sessions", {"id": f"eq.{session_id}"}, {"deleted": deleted}
+    ):
+        raise ValueError(f"there is no activity session {session_id}")
+
+
+def day_budget(token: str, day: date, entries: list[dict] | None = None) -> dict:
+    """The day's goal, activity, budget, calories eaten and calories left."""
+    if entries is None:
+        entries = get_entries(token, day)
+    return food.day_budget(get_goal(token, day), get_activities(token, day), entries)
+
+
+# %%

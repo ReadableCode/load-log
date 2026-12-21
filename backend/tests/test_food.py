@@ -127,6 +127,42 @@ def test_day_totals_count_what_is_unknown():
 
 
 # %%
+# Budget #
+
+
+def test_a_workout_adds_its_calories_to_the_day():
+    goal = {"calories": 1900, "protein_g": 200}
+    eaten = [{"calories": 1500, "protein_g": 120}]
+    rest_day = food.day_budget(goal, [], eaten)
+    assert (rest_day["budget"], rest_day["remaining"]) == (1900, 400)
+    gym_day = food.day_budget(goal, [{"calories": 328}], eaten)
+    assert (gym_day["activity"], gym_day["budget"], gym_day["remaining"]) == (
+        328,
+        2228,
+        728,
+    )
+    assert gym_day["protein_goal_g"] == 200 and gym_day["protein_eaten_g"] == 120
+
+
+def test_no_goal_is_not_a_goal_of_zero():
+    day = food.day_budget(None, [{"calories": 300}], [{"calories": 500}])
+    assert day["goal"] is None and day["budget"] is None and day["remaining"] is None
+    assert day["activity"] == 300 and day["eaten"] == 500
+
+
+def test_an_activity_is_worth_what_its_recent_sessions_were():
+    newest_first = [
+        {"minutes": 40, "calories": 292},
+        {"minutes": 40, "calories": 0},
+        {"minutes": 30, "calories": 216},
+        {"minutes": 30, "calories": 129},
+    ]
+    assert food.activity_rate(newest_first) == pytest.approx(7.2)
+    assert food.activity_rate(newest_first, recent=1) == pytest.approx(7.3)
+    assert food.activity_rate([{"minutes": 40, "calories": 0}]) is None
+
+
+# %%
 # Lose It import #
 
 LOG_HEADER = [
@@ -208,6 +244,42 @@ def export_dir(tmp_path):
         ],
     )
     write(
+        "exercise-logs.csv",
+        [
+            [
+                "Date",
+                "Name",
+                "Icon",
+                "Type",
+                "Quantity",
+                "Units",
+                "Calories",
+                "Deleted",
+            ],
+            [
+                "01/02/2026",
+                "Weight Lifting",
+                "",
+                "Exercise",
+                "40",
+                "minutes",
+                "-291.605",
+                "0",
+            ],
+            ["01/02/2026", "Steps Bonus", "", "Exercise", "-1", "minutes", "-7.3", "0"],
+            [
+                "01/02/2026",
+                "HealthKit Workout",
+                "",
+                "Exercise",
+                "26",
+                "minutes",
+                "-0.0",
+                "4",
+            ],
+        ],
+    )
+    write(
         "daily-calorie-summary.csv",
         [["Date", "Food cals"], ["01/01/2026", "612.5"], ["01/02/2026", "2691.25"]],
     )
@@ -237,6 +309,17 @@ def test_import_builds_one_row_per_export_line(export_dir):
     assert payload["entries"][4]["fat_g"] is None
     assert payload["entries"][0]["source_ref"] == "2026-01-02/food-logs.csv:1"
     assert import_loseit.calorie_check(export_dir, payload["entries"]) == []
+
+
+def test_import_takes_workouts_and_leaves_step_bonuses(export_dir):
+    sessions = import_loseit.build_payload(export_dir)["activities"]
+    assert [
+        (s["activity"], s["minutes"], s["calories"], s["deleted"]) for s in sessions
+    ] == [
+        ("Weight Lifting", 40, 291.6, False),
+        ("HealthKit Workout", 26, 0, True),
+    ]
+    assert sessions[1]["source_ref"] == "2026-01-02/exercise-logs.csv:3"
 
 
 def test_import_keeps_the_usual_amount_apart_from_one_big_day(export_dir):
