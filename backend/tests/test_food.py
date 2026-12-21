@@ -12,10 +12,12 @@ lines into the rows it claims to.
 import csv
 import os
 import sys
+from datetime import date
 
 import pytest
 
 import food
+import food_report
 
 sys.path.insert(
     0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -342,6 +344,79 @@ def test_import_makes_a_weighed_food_one_serving_of_its_usual_weight(export_dir)
         next(f for f in payload["foods"] if f["name"] == "Big Dinner")["brand"]
         == "Some Place"
     )
+
+
+# %%
+# The week #
+
+WEEK_GOALS = [
+    {"effective_from": "2001-01-03", "calories": 1600, "protein_g": None},
+    {"effective_from": "2001-01-05", "calories": 2000, "protein_g": 150},
+]
+WEEK_SESSIONS = [{"done_on": "2001-01-04", "calories": 300, "minutes": 45}]
+WEEK_ENTRIES = [
+    {"eaten_on": "2001-01-02", "meal": "lunch", "calories": 900, "protein_g": 40},
+    {"eaten_on": "2001-01-03", "meal": "lunch", "calories": 1700, "protein_g": 60},
+    {"eaten_on": "2001-01-04", "meal": "lunch", "calories": 1800, "protein_g": None},
+    {
+        "eaten_on": "2001-01-05",
+        "meal": "dinner",
+        "calories": 500,
+        "protein_g": 30,
+        "name": "Soup <hot>",
+        "quantity": 2,
+        "unit": "cup",
+    },
+]
+
+
+def week():
+    return food.week_days(
+        WEEK_GOALS, WEEK_SESSIONS, WEEK_ENTRIES, date(2001, 1, 1), date(2001, 1, 5)
+    )
+
+
+def test_each_day_of_a_week_is_judged_against_its_own_budget():
+    days = week()
+    assert [d["date"] for d in days][0] == "2001-01-01" and len(days) == 5
+    assert [d["logged"] for d in days] == [False, True, True, True, True]
+    # before any goal: eaten is known, the budget is not
+    assert days[1]["eaten"] == 900 and days[1]["budget"] is None
+    assert days[2]["remaining"] == -100
+    # the session's calories raise that day's budget only
+    assert days[3]["budget"] == 1900 and days[3]["remaining"] == 100
+    assert days[4]["budget"] == 2000 and days[4]["protein_goal_g"] == 150
+
+
+def test_a_week_total_counts_only_days_with_food_and_a_goal():
+    total = food.week_total(week())
+    assert total["days_counted"] == 3
+    assert (total["days_over"], total["days_under"], total["days_not_logged"]) == (
+        1,
+        2,
+        1,
+    )
+    assert (
+        total["budget"] == 5500
+        and total["eaten"] == 4000
+        and total["remaining"] == 1500
+    )
+    # the day whose protein is unknown is left out of the average, not counted as zero
+    assert total["protein_average_g"] == pytest.approx(43.33, abs=0.01)
+
+
+def test_the_summary_page_says_over_under_and_what_is_left():
+    days = week()
+    page = food_report.render(days, [WEEK_ENTRIES[3]])
+    assert "1,500 <small>cal left</small>" in page and "Protein 30 g of 150 g" in page
+    assert (
+        "100 over" in page
+        and "100 under" in page
+        and "1,500 left" in page
+        and "not logged" in page
+        and "no goal" in page
+    )
+    assert "Soup &lt;hot&gt;, 2 cup" in page and "Soup <hot>" not in page
 
 
 # %%

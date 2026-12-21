@@ -21,8 +21,9 @@ import contextlib
 import functools
 import os
 import sys
+import tempfile
 import time
-from datetime import date
+from datetime import date, timedelta
 
 with contextlib.redirect_stdout(sys.stderr):
     import postgrest_auth
@@ -33,6 +34,7 @@ with contextlib.redirect_stdout(sys.stderr):
     import api_client
     import bootstrap
     import food
+    import food_report
 
 # %%
 # Variables #
@@ -66,6 +68,10 @@ are added to that day's budget, so budget = goal + activity and remaining =
 budget - eaten. food_day and food_log report all of it. Before logging an
 activity, look at activity_history and reuse the name already there, so its
 past sessions can supply the calories per minute.
+
+food_summary is how the user is doing: today against the goal and the last 7
+days, each over or under. It also writes a page (html_path); show it after
+logging food.
 
 Dates are YYYY-MM-DD and default to today. Meals are breakfast, lunch, dinner
 and snacks. Deleting an entry hides it; nothing is ever removed. Unknown
@@ -346,6 +352,44 @@ def food_day(day: str = "") -> dict:
             }
             for meal, rows in food.by_meal(entries).items()
         },
+    }
+
+
+@tool(
+    description=(
+        "How the user is doing: the day's calories and protein against the goal, and the 7 days ending "
+        "that day, each over or under its own budget (goal plus that day's activity). A day with nothing "
+        "logged is not counted as under. Also writes the same thing as a page and returns its path as "
+        "html_path: show that page to the user after logging food, or when they ask how they are doing."
+    )
+)
+def food_summary(day: str = "", days: int = 7) -> dict:
+    end = day_of(day)
+    start = end - timedelta(days=max(1, min(days, 31)) - 1)
+    entries = api_client.get_entries(token(), start, end)
+    week = food.week_days(
+        api_client.get_goals(token()),
+        api_client.get_activities(token(), start, end),
+        entries,
+        start,
+        end,
+    )
+    today_entries = [e for e in entries if e["eaten_on"] == end.isoformat()]
+    folder = os.path.join(tempfile.gettempdir(), "load_log")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"food_summary_{end.isoformat()}.html")
+    with open(path, "w", encoding="utf-8") as page:
+        page.write(food_report.render(week, today_entries))
+    return {
+        "date": end.isoformat(),
+        "today": week[-1],
+        "meals": {
+            meal: food.totals(rows)
+            for meal, rows in food.by_meal(today_entries).items()
+        },
+        "week": week,
+        "week_total": food.week_total(week),
+        "html_path": path,
     }
 
 

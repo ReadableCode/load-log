@@ -19,6 +19,7 @@ stays unknown; it is never counted as zero.
 # Imports #
 
 import re
+from datetime import date, timedelta
 
 # %%
 # Constants #
@@ -270,6 +271,55 @@ def day_budget(goal: dict | None, sessions: list[dict], entries: list[dict]) -> 
         "remaining": None if base is None else _tidy(base + earned - eaten),
         "protein_goal_g": None if goal is None else _number(goal.get("protein_g")),
         "protein_eaten_g": totals(entries)["protein_g"],
+    }
+
+
+def week_days(
+    goals: list[dict],
+    sessions: list[dict],
+    entries: list[dict],
+    start: date,
+    end: date,
+) -> list[dict]:
+    """One `day_budget` per day from `start` through `end`, each with its
+    `date` and whether anything was `logged`. `goals` are every goal there has
+    been, oldest first; a day uses the newest one that had started."""
+    days = []
+    for offset in range((end - start).days + 1):
+        day = (start + timedelta(days=offset)).isoformat()
+        started = [g for g in goals if str(g["effective_from"]) <= day]
+        eaten = [e for e in entries if str(e["eaten_on"]) == day]
+        moved = [s for s in sessions if str(s["done_on"]) == day]
+        days.append(
+            {
+                "date": day,
+                "logged": bool(eaten),
+                **day_budget(started[-1] if started else None, moved, eaten),
+            }
+        )
+    return days
+
+
+def week_total(days: list[dict]) -> dict:
+    """How a run of days went against its budgets. Only days with food logged
+    and a goal count: a day with nothing logged is not a day under budget."""
+    counted = [d for d in days if d["logged"] and d["budget"] is not None]
+    budget = _tidy(sum(d["budget"] for d in counted)) or 0.0
+    eaten = _tidy(sum(d["eaten"] for d in counted)) or 0.0
+    protein = [
+        d["protein_eaten_g"]
+        for d in days
+        if d["logged"] and d["protein_eaten_g"] is not None
+    ]
+    return {
+        "days_counted": len(counted),
+        "days_over": len([d for d in counted if d["remaining"] < 0]),
+        "days_under": len([d for d in counted if d["remaining"] >= 0]),
+        "days_not_logged": len([d for d in days if not d["logged"]]),
+        "budget": budget,
+        "eaten": eaten,
+        "remaining": _tidy(budget - eaten),
+        "protein_average_g": _tidy(sum(protein) / len(protein)) if protein else None,
     }
 
 
