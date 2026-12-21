@@ -231,6 +231,8 @@ def _inject_css() -> None:
             padding: 0.5rem 0;
             border-bottom: 1px solid {BORDER};
         }}
+        [class*="st-key-foodrow_"] {{ flex-wrap: nowrap !important; }}
+        .ll-food {{ width: 100%; }}
         .ll-food .ll-food-name {{ color: {INK}; font-size: 0.9rem; }}
         .ll-food .ll-food-sub {{ color: {INK_MUTED}; font-size: 0.75rem; margin-top: 0.1rem; }}
         .ll-food .ll-food-cal {{
@@ -1346,6 +1348,84 @@ def _recent_meals(token: str, picked: date) -> dict[str, list[dict]]:
     return labelled
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _food_choices(token: str) -> list[dict]:
+    """Every food, most-logged first, for the add-food pickers. Cached for a
+    few minutes: it reads the whole diary to rank them."""
+    return api_client.search_foods(token, "", limit=100000)
+
+
+def _food_label(item: dict) -> str:
+    brand = f" · {item['brand']}" if item.get("brand") else ""
+    return (
+        f"{item['name']}{brand} · {_amount(item['calories'])} cal per "
+        f"{item['serving_label']}"
+    )
+
+
+def _render_meal(token: str, picked: date, meal: str, rows: list[dict]) -> None:
+    """One meal: every entry with its own remove button, then a way to add a
+    food to this meal. Shown for all four meals, empty or not."""
+    section_header(f"{meal} · {_amount(food.totals(rows)['calories'])} cal")
+    for entry in rows:
+        with st.container(
+            horizontal=True, vertical_alignment="center", key=f"foodrow_{entry['id']}"
+        ):
+            st.markdown(_food_row(entry), unsafe_allow_html=True, width="stretch")
+            if st.button("remove", key=f"food_remove_{entry['id']}", width="content"):
+                api_client.set_entry_deleted(token, entry["id"])
+                flash(f"Removed {entry['name']}")
+                st.rerun()
+
+    with st.expander(f"add to {meal}"):
+        choices = _food_choices(token)
+        picked_food = st.selectbox(
+            "Food",
+            choices,
+            index=None,
+            format_func=_food_label,
+            placeholder="type to search your foods",
+            key=f"food_add_pick_{meal}",
+        )
+        if picked_food is None:
+            st.caption(
+                "These are the foods you have logged before, most-logged first. "
+                "A food that is not here yet is added by telling Claude what you ate."
+            )
+            return
+        units = ["serving", *food.units_map(picked_food["food_units"])]
+        usual_unit = picked_food.get("usual_unit")
+        amount_col, unit_col = st.columns(2)
+        quantity = amount_col.number_input(
+            "Amount",
+            min_value=0.01,
+            value=float(picked_food.get("usual_quantity") or 1),
+            step=0.25,
+            key=f"food_add_qty_{meal}_{picked_food['id']}",
+        )
+        unit = unit_col.selectbox(
+            "Unit",
+            units,
+            index=units.index(usual_unit) if usual_unit in units else 0,
+            key=f"food_add_unit_{meal}_{picked_food['id']}",
+        )
+        servings = food.resolve_servings(
+            quantity, unit, food.units_map(picked_food["food_units"])
+        )
+        preview = food.entry_nutrition(picked_food, servings, 1, [])
+        if st.button(
+            f"Add · {_amount(preview['calories'])} cal",
+            type="primary",
+            width="stretch",
+            key=f"food_add_btn_{meal}",
+        ):
+            api_client.add_entry(
+                token, picked_food["id"], quantity, unit, meal, picked, source="web"
+            )
+            flash(f"Added {picked_food['name']} to {meal}")
+            st.rerun()
+
+
 def _render_activity(
     token: str, picked: date, sessions: list[dict], goal: dict | None
 ) -> None:
@@ -1475,23 +1555,9 @@ def page_food():
         ]
     )
 
-    if not entries:
-        st.caption("Nothing logged for this day.")
-    for meal, rows in food.by_meal(entries).items():
-        section_header(f"{meal} · {_amount(food.totals(rows)['calories'])} cal")
-        st.markdown("".join(_food_row(e) for e in rows), unsafe_allow_html=True)
-
-    if entries:
-        with st.expander("remove an entry"):
-            labels = {
-                f"{e['meal']} · {e['name']} · {food.describe_amount(e)}": e
-                for e in entries
-            }
-            choice = st.selectbox("Entry", list(labels), key="food_remove_pick")
-            if st.button("Remove from this day", key="food_remove_btn"):
-                api_client.set_entry_deleted(token, labels[choice]["id"])
-                flash(f"Removed {labels[choice]['name']}")
-                st.rerun()
+    grouped = food.by_meal(entries)
+    for meal in food.MEALS:
+        _render_meal(token, picked, meal, grouped.get(meal, []))
 
     _render_activity(token, picked, sessions, goal)
 
