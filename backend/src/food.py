@@ -38,6 +38,14 @@ NUTRIENTS = (
 
 MEALS = ("breakfast", "lunch", "dinner", "snacks")
 
+# The share of the day's goal planned for each meal the user picks; dinner and
+# snacks get the rest, plus whatever activity earned, because dinner is often
+# not the user's choice. 1,600 a day plans 400 / 500 / 700, the shape of the
+# 2025 stretch that lost weight without being hungry.
+MEAL_SHARES = {"breakfast": 0.25, "lunch": 0.31}
+MEAL_ROUND_TO = 50
+REST_OF_DAY = "dinner and snacks"
+
 MOD_ACTIONS = ("remove", "add", "swap")
 
 # Spellings of a unit that mean the same thing, mapped to the one stored.
@@ -272,6 +280,44 @@ def day_budget(goal: dict | None, sessions: list[dict], entries: list[dict]) -> 
         "protein_goal_g": None if goal is None else _number(goal.get("protein_g")),
         "protein_eaten_g": totals(entries)["protein_g"],
     }
+
+
+def meal_plan(day: dict, entries: list[dict]) -> list[dict] | None:
+    """How the day's calories split across its meals: breakfast and lunch each
+    get a fixed share of the goal, dinner and snacks the rest of the budget.
+    Each row has its `target`, what was `eaten` and what is `left` (negative
+    is over). A breakfast or lunch with nothing logged yet keeps its target
+    out of what dinner and snacks have left. None when no goal is set."""
+    if day["goal"] is None:
+        return None
+    eaten = {
+        meal: totals(rows)["calories"] or 0.0 for meal, rows in by_meal(entries).items()
+    }
+    plan: list[dict] = []
+    for meal, share in MEAL_SHARES.items():
+        target = float(round(day["goal"] * share / MEAL_ROUND_TO) * MEAL_ROUND_TO)
+        ate = eaten.get(meal, 0.0)
+        plan.append(
+            {
+                "meal": meal,
+                "target": target,
+                "eaten": ate,
+                "left": _tidy(target - ate),
+                "logged": meal in eaten,
+            }
+        )
+    held = sum(row["target"] for row in plan if not row["logged"])
+    rest_eaten = sum(eaten.get(meal, 0.0) for meal in MEALS if meal not in MEAL_SHARES)
+    plan.append(
+        {
+            "meal": REST_OF_DAY,
+            "target": _tidy(day["budget"] - sum(row["target"] for row in plan)),
+            "eaten": _tidy(rest_eaten),
+            "left": _tidy(day["remaining"] - held),
+            "logged": rest_eaten > 0,
+        }
+    )
+    return plan
 
 
 def week_days(

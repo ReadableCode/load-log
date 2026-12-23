@@ -286,7 +286,11 @@ cd backend && PYTHONPATH=src uv run python src/load_log_mcp.py
 
 `food_summary` is how the eater is doing: the day against its goal and the 7
 days ending that day, each over or under its own budget (`food.week_days`,
-`food.week_total`). A day with nothing logged is not counted as under. It also
+`food.week_total`). A day with nothing logged is not counted as under. Its
+meal plan (`food.meal_plan`) gives breakfast and lunch a fixed share of the
+goal (`food.MEAL_SHARES`: 400 and 500 of 1,600) and dinner and snacks the rest
+of the budget, activity included; a breakfast or lunch not logged yet keeps its
+target out of what dinner has left. It also
 writes the same numbers as one self-contained page (`food_report.render`) and
 returns its path, so an agent can show it. Calories and protein only.
 

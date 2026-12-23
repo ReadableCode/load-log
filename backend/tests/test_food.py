@@ -152,6 +152,24 @@ def test_no_goal_is_not_a_goal_of_zero():
     assert day["activity"] == 300 and day["eaten"] == 500
 
 
+def test_the_meal_plan_leaves_dinner_the_rest_of_the_budget():
+    goal = {"calories": 1600}
+    breakfast = {"meal": "breakfast", "calories": 290}
+    lunch = {"meal": "lunch", "calories": 928}
+    # morning, nothing logged: lunch's 500 is held back from dinner
+    day = food.day_budget(goal, [{"calories": 215}], [breakfast])
+    plan = {row["meal"]: row for row in food.meal_plan(day, [breakfast])}
+    assert (plan["breakfast"]["target"], plan["breakfast"]["left"]) == (400, 110)
+    assert plan["lunch"]["target"] == 500 and not plan["lunch"]["logged"]
+    rest = plan[food.REST_OF_DAY]
+    assert rest["target"] == 915 and rest["left"] == 1815 - 290 - 500
+    # a big lunch comes straight out of dinner
+    day = food.day_budget(goal, [], [breakfast, lunch])
+    plan = {row["meal"]: row for row in food.meal_plan(day, [breakfast, lunch])}
+    assert plan["lunch"]["left"] == -428 and plan[food.REST_OF_DAY]["left"] == 382
+    assert food.meal_plan(food.day_budget(None, [], [lunch]), [lunch]) is None
+
+
 def test_an_activity_is_worth_what_its_recent_sessions_were():
     newest_first = [
         {"minutes": 40, "calories": 292},
@@ -417,6 +435,8 @@ def test_the_summary_page_says_over_under_and_what_is_left():
         and "no goal" in page
     )
     assert "Soup &lt;hot&gt;, 2 cup" in page and "Soup <hot>" not in page
+    # 2,000 plans breakfast 500 and lunch 600, both still open; dinner ate 500 of its 900
+    assert "Meal plan" in page and "<b>500 left</b>" in page and "500 of 900" in page
 
 
 # %%

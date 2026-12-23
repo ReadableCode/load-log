@@ -359,8 +359,10 @@ def food_day(day: str = "") -> dict:
     description=(
         "How the user is doing: the day's calories and protein against the goal, and the 7 days ending "
         "that day, each over or under its own budget (goal plus that day's activity). A day with nothing "
-        "logged is not counted as under. Also writes the same thing as a page and returns its path as "
-        "html_path: show that page to the user after logging food, or when they ask how they are doing."
+        "logged is not counted as under. meal_plan splits the day: breakfast and lunch each have a target, "
+        "dinner and snacks get what is left, which is the number to pick dinner by. Also writes the same "
+        "thing as a page and returns its path as html_path: show that page to the user after logging food, "
+        "or when they ask how they are doing."
     )
 )
 def food_summary(day: str = "", days: int = 7) -> dict:
@@ -383,6 +385,7 @@ def food_summary(day: str = "", days: int = 7) -> dict:
     return {
         "date": end.isoformat(),
         "today": week[-1],
+        "meal_plan": food.meal_plan(week[-1], today_entries),
         "meals": {
             meal: food.totals(rows)
             for meal, rows in food.by_meal(today_entries).items()

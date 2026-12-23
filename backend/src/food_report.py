@@ -43,6 +43,8 @@ h2 { font-size:14px; font-weight:600; margin:24px 0 8px; }
 .meter.is-over i { background:var(--over); }
 .row { display:flex; justify-content:space-between; gap:12px; padding:3px 0; }
 .row span:last-child { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.plan { border-top:1px solid var(--line); padding:6px 0; }
+.over-text { color:var(--over); font-weight:600; }
 .meal { border-top:1px solid var(--line); padding:8px 0 4px; }
 .meal .head { font-weight:600; }
 .meal .item { color:var(--muted); font-size:13px; }
@@ -119,8 +121,33 @@ def _today(day: dict, entries: list[dict]) -> str:
     return (
         f'<h1>{when}</h1><div class="hero">{hero}</div>'
         f'<div class="sub">{sub}</div>{meter}<div class="sub">{protein}</div>'
-        f"<h2>Today</h2>{meals}"
+        f"{_plan(food.meal_plan(day, entries))}<h2>Today</h2>{meals}"
     )
+
+
+def _plan(plan: list[dict] | None) -> str:
+    """Each meal's share of the day: what it was planned at and how it went.
+    Dinner and snacks show what is left for them, which is the number to
+    order by."""
+    if plan is None:
+        return ""
+    rows = ""
+    for row in plan:
+        left = row["left"]
+        if left < 0:
+            # dinner's number is the day's, so say so: it is not dinner alone that is over
+            scope = " for the day" if row["meal"] == food.REST_OF_DAY else ""
+            state = f'<span class="over-text">&#9650; {_n(-left)} over{scope}</span>'
+        elif row["meal"] == food.REST_OF_DAY or not row["logged"]:
+            state = f"<b>{_n(left)} left</b>"
+        else:
+            state = f"{_n(left)} under"
+        eaten = f"{_n(row['eaten'])} of " if row["logged"] else ""
+        rows += (
+            f'<div class="row plan"><span>{row["meal"].capitalize()}</span>'
+            f"<span>{eaten}{_n(row['target'])} &middot; {state}</span></div>"
+        )
+    return f"<h2>Meal plan</h2>{rows}"
 
 
 def _week(days: list[dict]) -> str:
